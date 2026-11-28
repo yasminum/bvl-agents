@@ -1,0 +1,237 @@
+{
+  "ticker": "ALICORC1.LM",
+  "fuente": "yfinance (.LM) REAL",
+  "comision": 0.008,
+  "decisiones": {
+    "2023-11-21": "VENDER",
+    "2024-03-21": "HOLD",
+    "2024-07-23": "HOLD",
+    "2024-11-19": "COMPRAR",
+    "2025-03-24": "VENDER",
+    "2025-07-23": "HOLD",
+    "2025-11-18": "HOLD",
+    "2026-03-19": "COMPRAR",
+    "2026-07-20": "VENDER",
+    "2026-11-16": "HOLD"
+  },
+  "metricas": {
+    "final_strategy": 1.4047925954609304,
+    "final_buy_hold": 2.393350613385542,
+    "sharpe": 0.9321365063367757,
+    "max_dd": -0.08384686913023076,
+    "n_trades": 4,
+    "total_cost": 0.032
+  },
+  "debates": {
+    "2023-11-21": {
+      "decision": {
+        "action": "VENDER",
+        "confidence": 65,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "HOLD",
+        "rtr_score": 35
+      }
+    },
+    "2024-03-21": {
+      "decision": {
+        "action": "HOLD",
+        "confidence": 50,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "HOLD",
+        "rtr_score": 35
+      }
+    },
+    "2024-07-23": {
+      "decision": {
+        "action": "HOLD",
+        "confidence": 50,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "HOLD",
+        "rtr_score": 35
+      }
+    },
+    "2024-11-19": {
+      "decision": {
+        "action": "COMPRAR",
+        "confidence": 70,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "HOLD",
+        "rtr_score": 35
+      }
+    },
+    "2025-03-24": {
+      "decision": {
+        "action": "VENDER",
+        "confidence": 65,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "VENDER",
+        "rtr_score": 55
+      }
+    },
+    "2025-07-23": {
+      "decision": {
+        "action": "HOLD",
+        "confidence": 50,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "HOLD",
+        "rtr_score": 35
+      }
+    },
+    "2025-11-18": {
+      "decision": {
+        "action": "HOLD",
+        "confidence": 50,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "HOLD",
+        "rtr_score": 35
+      }
+    },
+    "2026-03-19": {
+      "decision": {
+        "action": "COMPRAR",
+        "confidence": 70,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "HOLD",
+        "rtr_score": 35
+      }
+    },
+    "2026-07-20": {
+      "decision": {
+        "action": "VENDER",
+        "confidence": 65,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "VENDER",
+        "rtr_score": 55
+      }
+    },
+    "2026-11-16": {
+      "decision": {
+        "action": "HOLD",
+        "confidence": 50,
+        "justification": [
+          "Decision offline determinista (reglas sobre RSI y medias).",
+          "El critico no encontro falacias logicas graves.",
+          "Sin noticias: contexto neutral."
+        ],
+        "_fallback": false
+      },
+      "critic": {
+        "attacks": [
+          "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+          "El analista de noticias no cuantifica impacto; su tesis es declarativa."
+        ],
+        "weakest_point": "La tesis tecnica usa un solo indicador (RSI) sin confirmacion de volumen.",
+        "recommended_action": "HOLD",
+        "rtr_score": 35
+      }
+    }
+  }
+}

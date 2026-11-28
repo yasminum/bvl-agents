@@ -1,0 +1,23 @@
+# Entorno virtual y dependencias
+.venv/
+venv/
+ENV/
+env/
+
+# Variables de entorno y secretos
+.env
+*.env.local
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Archivos de depuración y logs
+*.log
+.system_generated/
+
+# Archivos temporales de backtest
+*.tmp
+curva_equity.png
+bvl-agents-gemini.zip
