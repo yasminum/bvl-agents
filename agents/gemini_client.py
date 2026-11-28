@@ -18,6 +18,9 @@ import urllib.request
 
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
+# Contabilidad de la capa gratuita: llamadas y tokens por agente.
+LEDGER = []
+
 
 def _default_model():
     """El lineup de modelos Flash cambia; el modelo se define en .env.
@@ -26,7 +29,7 @@ def _default_model():
     Verifica el liston vigente en aistudio.google.com/docs/rate-limits antes
     de correr por primera vez.
     """
-    return os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+    return os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 
 class GeminiClient:
@@ -36,14 +39,16 @@ class GeminiClient:
         self.max_calls = max_calls or int(os.getenv("GEMINI_MAX_CALLS", "200"))
         self.calls = 0
 
-    def chat_json(self, system, user, retries=2):
+    def chat_json(self, system, user, retries=2, agente="?"):
         """Devuelve un dict. Lanza ValueError/RuntimeError si no hay JSON valido."""
         last_err = None
         for _ in range(retries + 1):
             if self.calls >= self.max_calls:
                 raise RuntimeError("presupuesto de llamadas agotado (GEMINI_MAX_CALLS)")
             try:
-                raw = self._post(system, user)
+                raw, uso = self._post(system, user)
+                LEDGER.append({"agente": agente, "modelo": self.model,
+                                **uso, "llamadas": 1})
                 data = extract_json(raw)
                 if not isinstance(data, dict):
                     raise ValueError("la respuesta no es un objeto JSON")
@@ -77,8 +82,12 @@ class GeminiClient:
             if e.code == 429:
                 raise RuntimeError("cuota gratuita agotada (HTTP 429)")
             raise RuntimeError(f"HTTP {e.code} llamando a Gemini")
+        um = body.get("usageMetadata", {})
+        uso = {"tokens_entrada": um.get("promptTokenCount", 0),
+               "tokens_salida": um.get("candidatesTokenCount", 0),
+               "tokens_totales": um.get("totalTokenCount", 0)}
         try:
-            return body["candidates"][0]["content"]["parts"][0]["text"]
+            return body["candidates"][0]["content"]["parts"][0]["text"], uso
         except (KeyError, IndexError):
             raise ValueError("respuesta sin texto util")
 

@@ -1,77 +1,173 @@
-# Enjambre BVL - POC de agentes autonomos (solo Gemini Flash, costo cero)
+# Enjambre Sináptico BVL v3
 
-Enjambre de 5 agentes que conversan, se critican adversarialmente y deciden
-COMPRAR / VENDER / HOLD sobre acciones de la Bolsa de Valores de Lima (BVL),
-con trazabilidad completa (Linear + CSV) y backtest con comisiones realistas.
+Doce agentes autónomos que debaten en cascada y deciden **COMPRAR / VENDER /
+HOLD** sobre la Bolsa de Valores de Lima, con **~252 variables visibles**, un
+**grafo neuronal estilo Obsidian** donde cada mensaje del debate es una
+sinapsis, y costo de LLM **S/ 0.00** (solo Gemini Flash, capa gratuita).
 
-Disenado para construirse y correrse dentro de Google Antigravity (plan
-gratuito) usando unicamente Gemini Flash. Cero tokens de pago: ni Claude,
-ni Kimi, ni OpenRouter.
+> POC de un día, implementable en **Antigravity (gratuito)** + **Gemini Flash
+> API (gratuita)**. Diseñado para mostrarse en vivo a un cliente: modo offline
+> determinista para grabar la demo sin gastar cuota.
 
-## Arquitectura (5 roles)
+## Qué tiene esta versión (v3)
 
-1. Data Steward (sin LLM): descarga tickers `.LM` con yfinance (ej. CREDITC1.LM),
-   valida calidad y calcula RSI(14), MACD, SMA50/200. Si no hay red o la calidad
-   es mala, genera datos sinteticos calibrados y lo DECLARA en el snapshot.
-2. Technical Analyst (Gemini Flash): tesis tecnica solo desde el snapshot.
-3. News Analyst (Gemini Flash): tesis contextual; sin noticias -> neutral declarado.
-4. Adversarial Critic / Red Team (Gemini Flash): ataca ambas tesis y emite
-   RTR score (robustez 0-100).
-5. Portfolio Manager (Gemini Flash): decision final con guardrail HOLD por
-   defecto tras 3 fallos.
+| Antes (v2) | Ahora (v3) |
+|---|---|
+| 5 agentes | **12 agentes** (ver cascada abajo) |
+| ~70 variables | **~252 variables** (44 por acción + macro + sentimiento + riesgo + memoria) |
+| Decisión global única | Decisión global **y por acción** con pesos (0–20% cada una) |
+| Sin auditoría visual | Grafo Obsidian + tarjetas + tabla + JSONL de sinapsis reproducible |
+| Sin control previo | **Compliance Officer con veto** (liquidez, spread, VaR, RTR, concentración) |
+| Sin memoria | **Memory Bank**: el enjambre recuerda sus decisiones previas |
 
-Guardrails: maximo 2 rondas de debate, JSON estricto con validacion de esquema,
-los agentes nunca inventan precios (solo leen el snapshot).
-
-## Instalacion en Antigravity (dia 1, 15 minutos)
-
-1. Instala Google Antigravity (gratis): https://antigravity.google
-   Inicia sesion con tu cuenta Google (plan Free, cuota semanal).
-2. Crea la carpeta del proyecto en tu maquina, por ejemplo:
-   `C:\Users\yurrego\OneDrive - EFICITEC S.A.C\Documentos\quants-bvl`
-   y descomprime este ZIP dentro.
-3. Abre Antigravity -> Open Project / Abrir carpeta -> selecciona `quants-bvl`.
-   El Agent Manager ya puede leer y editar el proyecto.
-4. En la terminal integrada de Antigravity:
-   ```
-   python -m venv .venv
-   .venv\Scripts\activate        # Windows
-   pip install -r requirements.txt
-   copy .env.example .env
-   ```
-5. Crea la clave gratuita de Gemini en https://aistudio.google.com/apikey,
-   pegala en `.env` (GEMINI_API_KEY) y ajusta GEMINI_MODEL al Flash vigente
-   en tu cuenta (el lineup cambia; revisa aistudio.google.com/docs/rate-limits).
-
-## Correr
+## La cascada (orden de la sinapsis)
 
 ```
-python main.py --offline     # demo completa sin gastar cuota (cerebro determinista)
-python main.py               # 1 ciclo real de decision (~4 llamadas a Gemini Flash)
-python demo_backtest.py      # backtest 3 anios con curva de equity + resumen JSON
+MERCADO (yfinance) -> DATA STEWARD (252 variables, 0 LLM)
+   -> TECHNICAL  \                                -> ADVERSARIAL CRITIC (red team)
+   -> QUANT RISK  )  5 analistas en paralelo            |
+   -> MACRO      /      (Gemini Flash)                 v
+   -> NEWS       \                                    COMPLIANCE OFFICER (veto)
+   -> SECTOR     /                                         ^
+      MEMORY BANK (decisiones previas) -> PORTFOLIO MANAGER -> AUDIT ARCHIVIST
+                                          (COMPRAR/VENDER/HOLD     |
+                                           + pesos por acción)     v
+                                                              MEMORY BANK (loop)
 ```
 
-Sin credenciales de Linear, la auditoria cae a `decisiones_auditoria.csv`.
+| # | Agente | Rol | Motor |
+|---|---|---|---|
+| 1 | MERCADO | Feed yfinance: 5 acciones .LM + 10 series macro | Datos |
+| 2 | DATA STEWARD | Calcula las 252 variables; único que toca los datos | Determinista |
+| 3 | TECHNICAL | 40 variables técnicas por acción | Gemini Flash |
+| 4 | QUANT RISK | Volatilidad, VaR/CVaR, beta, Amihud, días sin volumen | Gemini Flash |
+| 5 | MACRO | Cobre, plata, oro, S&P500, VIX, EEM, WTI, DXY, 10Y, USD/PEN | Gemini Flash |
+| 6 | NEWS & SENTIMENT | Titulares RSS peruanos + polaridad | Gemini Flash |
+| 7 | SECTOR | Rotación minería vs consumo vs financiero | Gemini Flash |
+| 8 | ADVERSARIAL CRITIC | Ataca la tesis más débil, puntúa RTR (0–100) | Gemini Flash |
+| 9 | COMPLIANCE | Gates de liquidez/spread/VaR/RTR; puede vetar | Reglas (0 LLM) |
+| 10 | MEMORY BANK | Inyecta el historial de decisiones al PM | Determinista |
+| 11 | PORTFOLIO MANAGER | Decisión final global y por acción | Gemini Flash |
+| 12 | AUDIT ARCHIVIST | CSV + JSONL de sinapsis + Issue en Linear | Determinista |
 
-## Presupuesto de cuota (costo cero)
+## Catálogo de variables (~252)
 
-- 1 ciclo de decision = 4 llamadas (Technical, News, Critic, PM) + reintentos
-  acotados (max ~7 en el peor caso).
-- 12 fechas de backtest en modo offline = 0 llamadas.
-- La capa gratuita de la API Gemini tiene limites RPM/RPD por proyecto y el
-  plan Free de Antigravity tiene cuota semanal: con 1 ciclo diario estas muy
-  por debajo de ambos. GEMINI_MAX_CALLS corta el grifo si algo se descontrola.
+- **44 por acción × 5**: precio, var 1d; ROC 1m/3m/6m; RSI 14 y 7; estocástico
+  %K/%D; Williams %R; CCI(20); ADX(14); SMA 20/50/200 + estado de tendencia;
+  MACD (línea, señal, histograma) + PPO; Bollinger %B y ancho; ATR(14) y ATR%;
+  volatilidad 20d/60d anualizada; ratio de volumen vs media 30d; tendencia OBV;
+  posición 52 semanas; distancia al máximo 52s; máx. drawdown 1 año; beta vs
+  S&P 500; Sharpe; skew; kurtosis; CVaR 95%; correlación con cobre y con USD/PEN
+  (6m); soporte y resistencia de 3 meses; **spread proxy Parkinson**; **illiquidez
+  de Amihud**; **valor diario negociado S/**; **días sin volumen en 60**.
+- **22 macro**: USD/PEN (nivel, 1m, 3m); cobre (nivel, 1m, 3m, 6m, RSI, posición
+  52s); plata y oro 1m; S&P 500 (nivel, 1m, RSI); VIX + régimen; EEM; WTI; DXY;
+  Treasury 10Y; índice BVL proxy (1m, 3m).
+- **Sentimiento**: n.º de titulares, polaridad léxico (−100…+100), categorías.
+- **Riesgo portafolio**: VaR 95%, CVaR, fricción round-trip 1.6%, umbral 3×,
+  Herfindahl, límite de posición.
+- **Memoria**: decisiones previas, última decisión.
 
-## Como delegar el mantenimiento a Antigravity
+## Instalación (Windows / Antigravity)
 
-El archivo AGENT_TASKS.md trae micro-tareas listas para pegar en el
-Agent Manager de Antigravity (el agente trabaja con Gemini Flash de tu
-plan gratuito y no gasta tus creditos de pago).
+```powershell
+cd ruta\a\quants-bvl          # o la carpeta donde descomprimiste esto
+py -3 -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+copy .env.example .env        # pega tu GEMINI_API_KEY gratuita
+.venv\Scripts\streamlit run app_dashboard.py
+```
 
-## Limites honestos
+O simplemente doble clic en **run_dashboard.bat**.
 
-- El fallback sintetico sirve para probar la tuberia, NO para inferir
-  rentabilidad real. Siempre queda declarado en el snapshot.
-- El POC no ejecuta ordenes ni es asesoramiento financiero.
-- Los tickers `.LM` distintos a CREDITC1.LM deben validarse en tu cuenta de
-  Yahoo Finance; el indice de referencia es ^SPBL25PT.
+Clave gratuita: <https://aistudio.google.com/apikey> · Verifica el modelo Flash
+vigente en tu cuenta: <https://ai.google.dev/gemini-api/docs/rate-limits>
+(el lineup cambia; se configura en `.env`).
+
+## Uso
+
+```powershell
+.venv\Scripts\python main.py --offline     # cascada determinista, 0 llamadas
+.venv\Scripts\python main.py --live        # 7 llamadas Gemini Flash (S/ 0.00)
+.venv\Scripts\python main.py --backtest    # walk-forward 3 años con costos
+.venv\Scripts\python tests\smoke_test.py   # validación completa (offline)
+.venv\Scripts\streamlit run app_dashboard.py
+```
+
+En el dashboard: **Disparar Sinapsis** corre la cascada (offline o Gemini
+según el modo del panel lateral); **Reproducir Última Cascada** re-anima el
+debate guardado en `auditoria/eventos.jsonl` (ideal para la demo, sin cuota).
+
+## Subir a GitHub (github.com/yasminum/bvl-agents)
+
+```powershell
+cd ruta\a\quants-bvl
+git init
+git add .
+git commit -m "Enjambre BVL v3: 12 agentes, 252 variables, grafo Obsidian"
+git branch -M main
+git remote add origin https://github.com/yasminum/bvl-agents.git
+git push -u origin main        # si el repo ya tiene archivos: git pull origin main --allow-unrelated-histories
+```
+
+**Seguridad**: `.env` está excluido por `.gitignore` — nunca lo subas ni pegues
+la clave en chats. Si filtraste una clave, revócala en AI Studio (gratis) y
+genera otra.
+
+## ¿Por qué no Mesh ni Buzz externos?
+
+- **Buzz / event bus**: sí lo usamos, pero *dentro* del proceso: cada mensaje
+  del debate es un evento (`auditoria/eventos.jsonl`) que alimenta el grafo en
+  vivo. Un bus externo añadiría infraestructura sin aportar nada a un POC de
+  5 llamadas LLM.
+- **Mesh (multi-modelo distribuido)**: tiene sentido cuando repartes roles
+  entre modelos o máquinas distintas. Aquí el objetivo era el contrario: un
+  solo cerebro gratuito (Gemini Flash) y todo auditable en un proceso. El
+  "harness" (estilo Claude Code / Antigravity) lo cumple el orquestador de
+  Python: cada agente solo ve su sección del snapshot y su salida queda
+  registrada.
+- Cuando quieras escalar (más mercados, agentes en paralelo real), el bus de
+  eventos ya es la frontera natural para cambiarlo por ZeroMQ/Kafka sin
+  reescribir los agentes.
+
+## Guardrails anti-alucinación
+
+1. Ningún agente inventa datos: todos leen el snapshot del Data Steward.
+2. Salida obligatoria en JSON; si Gemini falla, el rol cae a su cerebro
+   determinista (y queda marcado `_fallback` en la auditoría).
+3. El Portfolio Manager no tiene fallback: tras N fallos ejecuta **HOLD**.
+4. Compliance bloquea COMPRAR si hay veto (liquidez, spread, VaR, RTR).
+5. Umbral de fricción: solo se compra si el recorrido esperado supera 3× el
+   costo round-trip (1.6%).
+
+## Limitaciones honestas (decírselas al cliente suma)
+
+- El spread es un **proxy Parkinson** (rango H-L), no datos L2 de la SAB.
+- El backtest usa el motor determinista (sin macro histórico) y no es una
+  promesa de rentabilidad: muestra disciplina de proceso y costos reales.
+- Con datos reales actuales, el Compliance suele vetar por iliquidez (días sin
+  volumen): es una **característica**, no un bug — el sistema se niega a
+  operar donde no se puede salir bien.
+- Los titulares RSS pueden caerse; el sistema lo declara y pasa a sintéticos
+  derivados de los datos.
+
+## Estructura
+
+```
+app_dashboard.py   Dashboard Obsidian (grafo + variables + backtest + auditoría)
+main.py            Cascada de 12 agentes (CLI) + event bus
+config.py          Universo, umbrales, paleta
+data/steward.py    Data Steward: 252 variables + snapshot.json
+agents/            roles.py (7 cerebros LLM) · offline_brain.py · compliance.py
+                   gemini_client.py (cuota gratuita) · news_fetch.py (RSS)
+analytics/         indicators.py (40 técnicas) · microstructure.py (4 BVL)
+backtest/engine.py Walk-forward mensual con fricción 1.6%
+auditoria/         decisiones_auditoria.csv · eventos.jsonl (sinapsis)
+tests/smoke_test.py
+PROMPT_ANTIGRAVITY.md   Prompt maestro para el agente de Antigravity
+AGENT_TASKS.md          Micro-tareas delegables
+```
+
+Stack 100% gratuito: **yfinance** (datos) · **Gemini Flash API** free tier
+(cerebros) · **Streamlit + pyvis/vis.js** (grafo Obsidian) · **plotly**
+(gráficos) · **feedparser** (RSS) · **Linear** free tier (Issues, opcional).

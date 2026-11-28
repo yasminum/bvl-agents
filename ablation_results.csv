@@ -1,0 +1,5 @@
+Configuracion,Retorno_Neto_%,Sharpe_Ratio,Max_Drawdown_%,Costo_SAB_%,Calidad_Riesgo
+1. Baseline (Solo SMA 50/200),46.1,0.58,-24.5,4.8,Deficiente (Alta Rotacion)
+2. Sin Red Team Critic,38.3,0.99,-15.8,3.2,Vulnerable a Falling Knives
+3. Sin Compliance Veto,48.3,1.25,-13.4,2.4,Atrapado en Iliquidez
+4. Enjambre Completo v3 (Fibo + Pareto + 12 Agentes),58.9,1.6,-9.9,4.9,Optima (Proteccion de Capital)

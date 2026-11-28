@@ -1,437 +1,614 @@
-"""Dashboard Visual Interactivo - Enjambre de Agentes Cuantitativos BVL.
+"""Dashboard 'Enjambre Sinaptico' v3 - BVL, estilo Obsidian.
 
-Muestra en tiempo real el debate entre agentes autónomos (Technical, Macro, Red Team, PM),
-gráficos técnicos interactivos de la BVL y simulación de backtest con costos de SAB.
+12 agentes como nodos de un grafo neuronal; cada mensaje del debate es una
+sinapsis que se enciende EN VIVO mientras la cascada avanza. 100% gratuito:
+Streamlit + streamlit-agraph + plotly + Gemini Flash (capa gratuita).
+
+Arranque:
+  streamlit run app_dashboard.py
+Modos:
+  - Offline determinista: 0 llamadas API (ideal para grabar la demo).
+  - Gemini Flash en vivo: 7 llamadas por cascada, costo S/ 0.00.
 """
 import json
 import os
-import re
-from datetime import date
-from dotenv import load_dotenv
+import time
+from datetime import datetime
 
-# Carga obligatoria y explícita del .env en la misma carpeta
-ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-load_dotenv(ENV_PATH, override=True)
-load_dotenv(override=True)
-
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
+from dotenv import load_dotenv
+from pyvis.network import Network
 
-from obsidian_graph import render_obsidian_graph
-from agents import roles
-from agents.gemini_client import GeminiClient, make_clients
-from backtest.engine import run_backtest
-from data.steward import load_or_synthetic, indicators, fetch_bvl, make_synthetic
-from reporting.linear_reporter import report_decision
+# Guardrail: cargar el .env SIEMPRE desde la carpeta del proyecto (bug v2).
+BASE = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(BASE, ".env"))
 
-st.set_page_config(
-    page_title="Enjambre Cuantitativo BVL | Multi-Agent Quant Swarm",
-    page_icon="🏛️",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+import config  # noqa: E402
+from agents.gemini_client import LEDGER, GeminiClient  # noqa: E402
+from data import steward  # noqa: E402
+from main import CSV_PATH, cargar_eventos, run_swarm  # noqa: E402
 
-# Estilos CSS de alta densidad y contraste
-st.markdown("""
+st.set_page_config(page_title="Enjambre BVL v3", layout="wide")
+
+CSS = """
 <style>
-    .main { background-color: #0E1117; }
-    .stMetric {
-        background-color: #1A1D24;
-        padding: 12px 16px;
-        border-radius: 8px;
-        border: 1px solid #2B2F38;
-    }
-    .agent-card {
-        padding: 16px 20px;
-        border-radius: 10px;
-        margin-bottom: 16px;
-        border-left: 6px solid #4CAF50;
-        background-color: #161920;
-        box-shadow: 0 4px 6px rgba(0,0,0,0.3);
-    }
-    .tech-card { border-left-color: #3B82F6; }
-    .news-card { border-left-color: #A855F7; }
-    .critic-card { border-left-color: #EF4444; background-color: #1F1517; }
-    .pm-card { border-left-color: #F59E0B; background-color: #1C1A14; }
-    .badge {
-        display: inline-block;
-        padding: 3px 8px;
-        border-radius: 4px;
-        font-weight: 700;
-        font-size: 0.85rem;
-    }
-    .badge-buy { background-color: #065F46; color: #34D399; }
-    .badge-sell { background-color: #7F1D1D; color: #F87171; }
-    .badge-hold { background-color: #78350F; color: #FBBF24; }
+.stApp { background: #0d1117; color: #e6edf3; }
+section[data-testid="stSidebar"] { background: #161b22; border-right: 1px solid #21262d; }
+h1, h2, h3 { color: #e6edf3; }
+.banner {
+  background: #161b22; border: 1px solid #21262d; border-left: 6px solid #8b949e;
+  border-radius: 12px; padding: 16px 20px; margin: 6px 0 14px 0;
+}
+.banner .big { font-size: 30px; font-weight: 800; letter-spacing: 2px; }
+.chipmeta { display: inline-block; margin-right: 10px; color: #8b949e; font-size: 12px; }
+.card {
+  background: #161b22; border: 1px solid #21262d; border-left: 4px solid #58a6ff;
+  border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; min-height: 60px;
+}
+.card .rol { font-size: 12px; font-weight: 800; letter-spacing: 1px; margin-bottom: 4px; }
+.card .rat { color: #b6bdc4; font-size: 12px; margin-top: 6px; line-height: 1.5; }
+.pill {
+  padding: 2px 10px; border-radius: 999px; font-weight: 700; font-size: 11px;
+  letter-spacing: 1px; display: inline-block; margin-right: 8px;
+}
+.pill.buy { background: #0f2e18; color: #3fb950; border: 1px solid #3fb950; }
+.pill.sell { background: #3d1418; color: #f85149; border: 1px solid #f85149; }
+.pill.hold { background: #22272e; color: #8b949e; border: 1px solid #8b949e; }
+.pill.warn { background: #3b2c0a; color: #d29922; border: 1px solid #d29922; }
+.var {
+  display: inline-block; background: #0d1117; border: 1px solid #30363d;
+  border-radius: 6px; padding: 1px 8px; margin: 2px 4px 2px 0;
+  font-family: monospace; font-size: 11px; color: #79c0ff;
+}
+.small { color: #8b949e; font-size: 12px; }
+section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] span,
+section[data-testid="stSidebar"] label { color: #c9d1d9; }
+section[data-testid="stSidebar"] .small { color: #b6bdc4; }
+.stButton > button {
+  background: #21262d; color: #e6edf3 !important;
+  border: 1px solid #30363d; border-radius: 8px; font-weight: 600;
+}
+.stButton > button:hover { background: #30363d; border-color: #8957e5; }
+.stButton > button[kind="primary"] {
+  background: #8957e5; color: #ffffff !important; border: none;
+}
+.dataframe { color: #e6edf3; }
+div[data-testid="stMetric"] {
+  background: #161b22; border: 1px solid #21262d; border-radius: 10px;
+  padding: 8px 12px;
+}
+.divider { border-top: 1px solid #21262d; margin: 14px 0; }
+.stTabs [data-baseweb="tab"] {
+  background: #161b22; color: #b6bdc4 !important;
+  border-radius: 10px 10px 0 0; margin-right: 4px; border: 1px solid #21262d;
+}
+.stTabs [aria-selected="true"] { background: #21262d; color: #e6edf3 !important; }
 </style>
-""", unsafe_allow_html=True)
+"""
+st.markdown(CSS, unsafe_allow_html=True)
 
-st.title("🏛️ Enjambre Cuantitativo Multi-Agente — BVL")
-st.caption("Sistema Autónomo de Toma de Decisiones Financieras | Bolsa de Valores de Lima")
+DESCRIPCIONES = {
+    "MERCADO": "Feed yfinance: 5 acciones BVL (.LM) + 10 series macro",
+    "DATA_STEWARD": "Motor determinista que calcula las ~250 variables (0 LLM)",
+    "TECHNICAL": "40 variables tecnicas: RSI, estocastico, ADX, MACD, Bollinger...",
+    "QUANT_RISK": "Volatilidad, VaR/CVaR, beta, Amihud, dias sin volumen",
+    "MACRO": "Cobre, plata, oro, S&P500, VIX, EEM, WTI, DXY, 10Y, USD/PEN",
+    "NEWS": "Titulares RSS peruanos o sinteticos declarados + polaridad",
+    "SECTOR": "Rotacion mineria vs consumo vs financiero (fuerza relativa)",
+    "CRITIC": "Red team: ataca la tesis mas debil con los numeros",
+    "COMPLIANCE": "Gates de liquidez, spread, concentracion y robustez (veto)",
+    "MEMORY": "Historial de decisiones previas del propio enjambre",
+    "PM": "Decision final: COMPRAR / VENDER / HOLD con pesos por accion",
+    "AUDIT": "CSV + JSONL de sinapsis + Issue opcional en Linear",
+}
+POSICIONES = {}  # el layout lo resuelve la fisica forceAtlas2 (estilo Obsidian)
+TAMANOS = {"MERCADO": 18, "DATA_STEWARD": 26, "TECHNICAL": 20, "QUANT_RISK": 20,
+           "MACRO": 20, "NEWS": 20, "SECTOR": 20, "CRITIC": 26,
+           "COMPLIANCE": 24, "MEMORY": 16, "PM": 32, "AUDIT": 16}
 
-# Sidebar
-st.sidebar.header("⚙️ Parámetros del Enjambre")
 
-TICKERS_DEFAULT = ["CREDITC1.LM", "SCCO.LM", "BVN.LM", "ALICORC1.LM", "BACKUSI1.LM"]
-selected_ticker = st.sidebar.selectbox("Activo a Analizar", TICKERS_DEFAULT, index=3)
-period = st.sidebar.selectbox("Historial de Mercado", ["1y", "2y", "3y", "4y"], index=1)
+def pill_html(accion):
+    cls = {"COMPRAR": "buy", "VENDER": "sell"}.get(accion, "hold")
+    return f'<span class="pill {cls}">{accion}</span>'
 
-mode = st.sidebar.radio(
-    "Motor de Inferencia",
-    ["Gemini Flash (En Vivo vía API)", "Offline Determinista (0 Tokens / Sin Red)"],
-    index=0
-)
-is_offline = "Offline" in mode
 
-# API Key Check & Override
-current_api_key = os.getenv("GEMINI_API_KEY", "")
-api_status_icon = "🟢" if current_api_key else "🔴"
-st.sidebar.markdown(f"**Estado API Key:** {api_status_icon} `{current_api_key[:8]}...{current_api_key[-4:]}`" if current_api_key else "**Estado API Key:** 🔴 No configurada")
+FISICA_OBSIDIAN = {
+    "autoResize": True,
+    "physics": {
+        "enabled": True, "solver": "forceAtlas2Based",
+        "forceAtlas2Based": {
+            "gravitationalConstant": -75, "centralGravity": 0.008,
+            "springLength": 150, "springConstant": 0.07, "damping": 0.55},
+        "stabilization": {"enabled": True, "iterations": 250, "fit": True},
+    },
+    "interaction": {"hover": True, "dragNodes": True, "zoomView": True,
+                     "tooltipDelay": 120},
+    "edges": {"smooth": {"enabled": True, "type": "continuous"}},
+}
 
-with st.sidebar.expander("🔑 Configuración de Clave API"):
-    input_key = st.text_input("Gemini API Key", value=current_api_key, type="password")
-    if input_key != current_api_key and input_key.strip():
-        os.environ["GEMINI_API_KEY"] = input_key.strip()
-        current_api_key = input_key.strip()
-        st.success("Clave actualizada en sesión.")
 
-sab_commission = st.sidebar.slider("Comisión SAB + CAVALI + BVL (%)", 0.2, 2.0, 0.8, 0.05) / 100.0
+def dibujar_grafo(placeholder, eventos, activo=None, height=600):
+    """Grafo neuronal estilo Obsidian (vis.js via pyvis, tema oscuro)."""
+    net = Network(height=f"{height}px", width="100%", bgcolor="#0d1117",
+                  font_color="#e6edf3", directed=True, select_menu=False,
+                  filter_menu=False, notebook=False, cdn_resources="remote")
+    for a in config.AGENTES:
+        es_activo = (a == activo)
+        net.add_node(
+            a, label=config.NODO_LABELS[a], shape="dot",
+            color=config.NODE_COLORS[a],
+            size=TAMANOS[a] * (1.6 if es_activo else 1.0),
+            borderWidth=2.5 if es_activo else 1.2,
+            title=f"{a}\n{DESCRIPCIONES[a]}",
+            font={"size": 15 if es_activo else 12, "color": "#e6edf3",
+                  "face": "Segoe UI, Tahoma, sans-serif"})
+    for ev in eventos:
+        # Solo las sinapsis decisivas llevan etiqueta visible; el resto se
+        # consulta al pasar el mouse (evita saturar el grafo).
+        etiqueta = ev.get("label", "") if ev["kind"] in (
+            "tesis", "rtr", "gate", "decision") else ""
+        net.add_edge(
+            ev["from"], ev["to"], label=etiqueta,
+            title=ev.get("label", ""),
+            color=color_evento(ev), arrows="to",
+            width=2.5 if ev["kind"] in ("tesis", "decision", "gate") else 1.2,
+            font={"size": 10, "color": "#c9d1d9", "strokeWidth": 0,
+                  "face": "Segoe UI, Tahoma, sans-serif"})
+    net.set_options(json.dumps(FISICA_OBSIDIAN))
+    html = net.generate_html(notebook=False)
+    with placeholder.container():
+        components.html(html, height=height + 10, scrolling=False)
 
-st.sidebar.markdown("---")
-st.sidebar.markdown("### 🤖 Estado del Enjambre")
-st.sidebar.markdown("- 📡 **Data Steward:** Ticks Reales `.LM`")
-st.sidebar.markdown("- 👨‍💻 **Technical Analyst:** RSI + MACD + SMA")
-st.sidebar.markdown("- 📰 **Macro & News:** PEN/USD + Metales")
-st.sidebar.markdown("- 🥊 **Adversarial Critic:** Red Team Activo")
-st.sidebar.markdown("- 🏛️ **Portfolio Manager:** Guardrail HOLD")
 
-# Data loading
-@st.cache_data(ttl=300)
-def fetch_market_snapshot(tickers, p):
-    return load_or_synthetic(tickers, period=p)
+def color_evento(ev):
+    if ev["kind"] == "tesis":
+        return config.EDGE_COLORS.get(ev.get("decision"), "#8b949e")
+    if ev["kind"] == "decision":
+        return config.EDGE_COLORS.get(ev.get("decision"), "#8b949e")
+    if ev["kind"] == "gate":
+        return "#f85149" if ev.get("decision") == "VETO" else "#ffa657"
+    if ev["kind"] == "rtr":
+        rtr = ev.get("confianza") or 50
+        return "#3fb950" if rtr >= 60 else "#d29922" if rtr >= 40 else "#f85149"
+    return "#30363d"
 
-with st.spinner("Conectando con la Bolsa de Valores de Lima..."):
-    snapshot_text, ind_dict = fetch_market_snapshot(TICKERS_DEFAULT, period)
 
-# KPI Bar
-st.subheader("📊 Variables Observables en Tiempo Real")
-kpi_cols = st.columns(5)
-for i, t in enumerate(TICKERS_DEFAULT):
-    with kpi_cols[i]:
-        if t in ind_dict:
-            m = ind_dict[t]
-            trend_icon = "🟢" if m["close"] > m["sma50"] else "🔴"
-            st.metric(
-                label=f"{trend_icon} {t}",
-                value=f"S/ {m['close']:.2f}",
-                delta=f"{m['pct_1m']:+.1f}% (1M) | RSI {m['rsi14']:.0f}"
-            )
-        else:
-            st.metric(label=t, value="N/D")
+def animar(placeholder, eventos, pausa=0.35, height=600):
+    """Prende las sinapsis una a una: efecto cascada en vivo."""
+    visibles = []
+    for ev in eventos:
+        visibles.append(ev)
+        dibujar_grafo(placeholder, visibles, activo=ev["to"], height=height)
+        time.sleep(pausa)
+    dibujar_grafo(placeholder, visibles, activo=None, height=height)
+    return visibles
 
-st.markdown("---")
 
-tab1, tab2, tab3, tab4 = st.tabs([
-    "💬 Debate Multi-Agente en Vivo",
-    "📈 Gráfico Técnico & Indicadores",
-    "🧪 Backtest Histórico & Alpha",
-    "📋 Auditoría de Decisiones (Linear / CSV)"
-])
+def resultado_desde_eventos(evs):
+    """Reconstruye la cascada desde el log JSONL (modo repeticion)."""
+    tesis = {}
+    resultado = {"tesis": tesis}
+    for ev in evs:
+        p, ag = ev.get("payload") or {}, ev.get("agente")
+        if ev["kind"] == "tesis" and ag in config.ANALISTAS:
+            tesis[ag] = p
+        elif ev["kind"] == "rtr":
+            resultado["critic"] = p
+        elif ev["kind"] == "gate":
+            resultado["compliance"] = p
+        elif ev["kind"] == "decision":
+            resultado["decision"] = p
+    return resultado
 
-# Helper para badges
-def action_badge(act):
-    if act == "COMPRAR":
-        return '<span class="badge badge-buy">COMPRAR</span>'
-    elif act == "VENDER":
-        return '<span class="badge badge-sell">VENDER</span>'
-    return '<span class="badge badge-hold">HOLD</span>'
 
+def tarjetas_agentes(snapshot, resultado):
+    """Las tarjetas de los cerebros: decision + variables clave + razon."""
+    if not resultado:
+        st.info("Sin cascada aun. Pulsa 'Disparar Sinapsis' o 'Reproducir "
+                "Ultima Cascada'.")
+        return
+    tesis = resultado.get("tesis", {})
+    decision = resultado.get("decision", {})
+    critic_o = resultado.get("critic", {})
+    comp = resultado.get("compliance", {})
+
+    m = snapshot["meta"] if snapshot else {}
+    col1, col2 = st.columns(2)
+    with col1:
+        st.markdown(
+            f'<div class="card" style="border-left-color:'
+            f'{config.NODE_COLORS["DATA_STEWARD"]}">'
+            f'<div class="rol" style="color:{config.NODE_COLORS["DATA_STEWARD"]}">'
+            f'DATA STEWARD (determinista)</div>'
+            f'<b>{m.get("n_variables", 250)} variables activas</b> · '
+            f'fuente BVL: {m.get("fuente_bvl")} · macro: '
+            f'{m.get("fuente_macro")}<br>'
+            f'<span class="small">{m.get("n_acciones", 5)} acciones x 44 '
+            f'variables + macro/sentimiento/riesgo/memoria. Ningun agente '
+            f'inventa datos: todos leen este snapshot.</span></div>',
+            unsafe_allow_html=True)
+        for rol in config.ANALISTAS:
+            t = tesis.get(rol, {})
+            if not t:
+                continue
+            color = config.NODE_COLORS[rol]
+            vc = "".join(
+                f'<span class="var">{v.get("variable")} = '
+                f'{v.get("valor")}</span>'
+                for v in (t.get("variables_clave") or [])[:4])
+            st.markdown(
+                f'<div class="card" style="border-left-color:{color}">'
+                f'<div class="rol" style="color:{color}">{rol} · '
+                f'{"Gemini Flash" if not t.get("_fallback") else "fallback determinista"}'
+                f'</div>{pill_html(t.get("action", "HOLD"))}'
+                f'<span class="small">confianza {t.get("confidence", 0)}/100'
+                f'</span><br>{vc}'
+                f'<div class="rat">{(t.get("rationale") or "")[:260]}</div>'
+                f'</div>', unsafe_allow_html=True)
+    with col2:
+        color = config.NODE_COLORS["CRITIC"]
+        ataques = "".join(
+            f'<div class="rat">- {a.get("ataque", "")[:170]} '
+            f'<span class="var">sev {a.get("severidad")}/10</span></div>'
+            for a in (critic_o.get("ataques") or [])[:3])
+        st.markdown(
+            f'<div class="card" style="border-left-color:{color}">'
+            f'<div class="rol" style="color:{color}">ADVERSARIAL CRITIC '
+            f'(red team)</div>'
+            f'<span class="pill warn">RTR {critic_o.get("rtr_score", 0)}/100'
+            f'</span><span class="small">'
+            f'recomienda: {critic_o.get("recommended_action", "HOLD")}</span>'
+            f'<div class="rat">Punto mas debil: '
+            f'{critic_o.get("weakest_point", "-")}</div>{ataques}</div>',
+            unsafe_allow_html=True)
+        color = config.NODE_COLORS["COMPLIANCE"]
+        gates_html = "".join(
+            f'<span class="var" style="color:{"#3fb950" if g["ok"] else "#f85149"}">'
+            f'{"PASS" if g["ok"] else "FAIL"} {g["gate"]}</span>'
+            for g in (comp.get("gates") or [])[:7])
+        st.markdown(
+            f'<div class="card" style="border-left-color:{color}">'
+            f'<div class="rol" style="color:{color}">COMPLIANCE OFFICER '
+            f'(reglas, no LLM)</div>'
+            f'{pill_html("VETO" if not comp.get("aprobado", True) else "HOLD")}'
+            f'<span class="small">{comp.get("resumen", "")}</span><br>'
+            f'{gates_html}</div>', unsafe_allow_html=True)
+        color = config.NODE_COLORS["MEMORY"]
+        mem = (snapshot or {}).get("memoria", {})
+        st.markdown(
+            f'<div class="card" style="border-left-color:{color}">'
+            f'<div class="rol" style="color:{color}">MEMORY BANK</div>'
+            f'<span class="small">{mem.get("n_decisiones_previas", 0)} '
+            f'decisiones previas · ultima: '
+            f'{mem.get("ultima_decision") or "ninguna"} '
+            f'({mem.get("ultima_confianza") or "-"}/100)</span></div>',
+            unsafe_allow_html=True)
+        if decision:
+            color = config.NODE_COLORS["PM"]
+            just = "".join(f'<div class="rat">- {j[:200]}</div>'
+                           for j in (decision.get("justificacion") or [])[:3])
+            st.markdown(
+                f'<div class="card" style="border-left-color:{color}">'
+                f'<div class="rol" style="color:{color}">PORTFOLIO MANAGER '
+                f'· decision final</div>'
+                f'{pill_html(decision.get("decision_global", "HOLD"))}'
+                f'<span class="small">confianza '
+                f'{decision.get("confianza", 0)}/100 · '
+                f'{"guardrail HOLD" if decision.get("_fallback") else "ok"}'
+                f'</span>{just}</div>', unsafe_allow_html=True)
+
+
+def banner_decision(snapshot, resultado):
+    decision = (resultado or {}).get("decision") or {}
+    dg = decision.get("decision_global", "HOLD")
+    color = config.EDGE_COLORS.get(dg, "#8b949e")
+    nvars = (snapshot or {}).get("meta", {}).get("n_variables", 71)
+    st.markdown(
+        f'<div class="banner" style="border-left-color:{color}">'
+        f'<span class="big" style="color:{color}">{dg}</span> '
+        f'<span class="chipmeta">confianza {decision.get("confianza", 0)}/100</span>'
+        f'<span class="chipmeta">12 agentes</span>'
+        f'<span class="chipmeta">{nvars} variables</span>'
+        f'<span class="chipmeta">GEMINI FLASH · costo S/ 0.00</span></div>',
+        unsafe_allow_html=True)
+    por_ticker = decision.get("por_ticker") or {}
+    if por_ticker:
+        df = pd.DataFrame([
+            {"accion": t, "decision": d.get("action"),
+             "peso_%": d.get("peso_pct"), "confianza": d.get("confianza"),
+             "score_neto": d.get("score_neto")}
+            for t, d in por_ticker.items()])
+        st.dataframe(df.set_index("accion"), use_container_width=True,
+                     height=200)
+
+
+# ================================ SIDEBAR =====================================
+st.sidebar.markdown("## Enjambre BVL v3")
+st.sidebar.caption("12 agentes · ~250 variables · Gemini Flash (gratuito) · "
+                   "implementable en Antigravity")
+
+modo = st.sidebar.radio(
+    "Modo de ejecución",
+    ["Offline determinista (0 llamadas)", "Gemini Flash (en vivo)"],
+    help="Offline: cerebros deterministas, ideal para grabar la demo sin "
+         "gastar cuota. En vivo: 7 llamadas a la capa gratuita de Gemini.")
+
+clave_ok = bool(config.GEMINI_API_KEY and
+                config.GEMINI_API_KEY != "TU_CLAVE_GRATIS")
+st.sidebar.markdown(
+    f'<div class="card" style="border-left-color:'
+    f'{"#3fb950" if clave_ok else "#d29922"}">'
+    f'<div class="rol" style="color:{"#3fb950" if clave_ok else "#d29922"}">'
+    f'GEMINI API KEY</div>'
+    f'<span class="small">{"configurada (capa gratuita activa)" if clave_ok else "no configurada: solo modo Offline"}</span>'
+    f'<br><span class="var">{config.GEMINI_MODEL}</span></div>',
+    unsafe_allow_html=True)
+
+tickers_sel = st.sidebar.multiselect(
+    "Acciones BVL", list(config.BVL_TICKERS),
+    default=list(config.BVL_TICKERS))
+umbral = st.sidebar.slider(
+    "Umbral de convicción (HOLD por debajo)", 10, 40,
+    int(config.UMBRAL_CONVICCION))
+config.UMBRAL_CONVICCION = float(umbral)
+
+st.sidebar.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+st.sidebar.markdown("**Stack 100% gratuito**")
+st.sidebar.caption("yfinance · Gemini Flash API (free tier) · Streamlit · "
+                   "plotly · RSS (feedparser) · Linear free tier (opcional). "
+                   "Antigravity como IDE agéntico.")
+
+# ================================ HEADER ======================================
+st.markdown(
+    "<h1 style='margin-bottom:2px'>Enjambre Sináptico BVL</h1>"
+    "<span class='small'>Cerebros autónomos en cascada · cada mensaje del "
+    "debate es una sinapsis visible en el grafo · COMPRAR / VENDER / HOLD "
+    "explicado variable por variable</span>", unsafe_allow_html=True)
+
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["Cerebro Sináptico (grafo en vivo)",
+     "Matriz de Variables (~250)",
+     "Backtest 3 años",
+     "Auditoría y Cuota Gratuita"])
+
+# ====================== TAB 1: GRAFO SINAPTICO =================================
 with tab1:
-    col_hdr, col_btn = st.columns([3, 1])
-    with col_hdr:
-        st.markdown(f"### Debate en Vivo para: **{selected_ticker}**")
-        st.write("Observa cómo los agentes analizan, contraatacan y emiten la orden final.")
-    with col_btn:
-        st.write("")
-        run_debate_btn = st.button("🚀 Ejecutar Debate Ahora", type="primary", use_container_width=True)
+    c1, c2, c3 = st.columns([1, 1, 1])
+    disparar = c1.button("Disparar Sinapsis", type="primary",
+                         use_container_width=True)
+    reproducir = c2.button("Reproducir Última Cascada",
+                           use_container_width=True)
+    centrar = c3.button("Centrar Grafo", use_container_width=True)
 
-    # Si aún no se ha ejecutado un debate para este ticker, cargar el último de auditoría si existe
-    if "debate_cache" not in st.session_state:
-        st.session_state["debate_cache"] = {}
+    placeholder_grafo = st.empty()
 
-    if run_debate_btn:
-        with st.spinner(f"Invocando agentes autónomos para {selected_ticker}..."):
-            try:
-                clients = make_clients(offline=is_offline)
-                # Inyectar snapshot focalizado
-                snap_focus = f"SNAPSHOT PARA {selected_ticker}:\n{snapshot_text}"
-                
-                t_tec = roles.technical_analyst(snap_focus, clients["analyst"])
-                t_news = roles.news_analyst(snap_focus, clients["news"])
-                crit = roles.adversarial_critic(snap_focus, t_tec, t_news, clients["critic"])
-                
-                raw_debate = [
-                    ("Technical Analyst", json.dumps(t_tec, ensure_ascii=False)),
-                    ("News Analyst", json.dumps(t_news, ensure_ascii=False)),
-                    ("Adversarial Critic", json.dumps(crit, ensure_ascii=False))
-                ]
-                
-                decision = roles.portfolio_manager(snap_focus, raw_debate, clients["decision"])
-                
-                st.session_state["debate_cache"][selected_ticker] = {
-                    "technical": t_tec,
-                    "news": t_news,
-                    "critic": crit,
-                    "decision": decision,
-                    "raw_debate": raw_debate,
-                    "snapshot": snap_focus,
-                    "source": "Gemini 3.5 Flash" if not is_offline else "Offline Determinista"
-                }
-                
-                # Guardar en CSV de auditoría
-                from main import audit_csv
-                audit_csv(decision, raw_debate)
-                st.success("✅ Ciclo de debate y toma de decisiones completado exitosamente.")
-            except Exception as e:
-                st.error(f"Error durante el debate del enjambre: {e}")
-                st.info("💡 Puedes alternar a 'Offline Determinista' en la barra lateral para probar sin consumo de API.")
+    # Estado inicial: cargar la ultima cascada grabada (interfaz nunca vacia)
+    if "eventos" not in st.session_state:
+        st.session_state["eventos"] = cargar_eventos(n=16)
+    if "resultado" not in st.session_state:
+        st.session_state["resultado"] = (
+            resultado_desde_eventos(st.session_state["eventos"])
+            if st.session_state["eventos"] else None)
+    if "snapshot" not in st.session_state:
+        st.session_state["snapshot"] = steward.cargar_snapshot()
 
-    # Render del debate si está en caché
-    active_data = st.session_state["debate_cache"].get(selected_ticker)
-    
-    # Si no hay debate en sesión, intentar leer el último de auditoría
-    if not active_data and os.path.exists("decisiones_auditoria.csv"):
-        try:
-            df_last = pd.read_csv("decisiones_auditoria.csv")
-            if not df_last.empty:
-                last_row = df_last.iloc[-1]
-                raw_deb = json.loads(last_row["debate_json"])
-                deb_map = {r[0]: json.loads(r[1]) for r in raw_deb}
-                active_data = {
-                    "technical": deb_map.get("Technical Analyst", {}),
-                    "news": deb_map.get("News Analyst", {}),
-                    "critic": deb_map.get("Adversarial Critic", {}),
-                    "decision": {
-                        "action": last_row["accion"],
-                        "confidence": int(last_row["confianza"]),
-                        "justification": str(last_row["justificacion"]).split(" | "),
-                        "_fallback": bool(last_row["fallback"])
-                    },
-                    "source": "Última Auditoría Guardada"
-                }
-        except Exception:
-            pass
+    snapshot = st.session_state["snapshot"]
+    resultado = st.session_state["resultado"]
 
-    # Render del grafo neuronal interactivo estilo Obsidian
-    st.markdown("#### 🧠 Topología Sináptica del Enjambre (Estilo Obsidian)")
-    graph_html = render_obsidian_graph(active_data or {}, ind_dict, selected_ticker)
-    components.html(graph_html, height=570, scrolling=False)
+    if disparar:
+        if modo.startswith("Gemini") and not clave_ok:
+            st.error("Configura GEMINI_API_KEY en .env para el modo en vivo "
+                     "(gratuita en aistudio.google.com/apikey).")
+            st.stop()
+        client = GeminiClient() if modo.startswith("Gemini") else None
+        eventos_vivos = []
 
-    if active_data:
-        st.markdown(f"**Fuente de Inferencia:** `{active_data.get('source', 'En Vivo')}`")
-        c_left, c_right = st.columns([13, 11])
+        def on_event(ev):
+            eventos_vivos.append(ev)
+            dibujar_grafo(placeholder_grafo, eventos_vivos, activo=ev["to"])
 
-        with c_left:
-            # 1. Technical Analyst
-            tec = active_data["technical"]
-            st.markdown(f"""
-            <div class="agent-card tech-card">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <h4 style="margin:0; color:#60A5FA;">👨‍💻 Technical Analyst</h4>
-                    {action_badge(tec.get('action', 'HOLD'))}
-                </div>
-                <p style="margin:4px 0 8px 0; color:#94A3B8; font-size:0.9rem;">
-                    <strong>Confianza:</strong> {tec.get('confidence', 50)}/100 | <strong>Niveles:</strong> {tec.get('key_levels', 'N/D')}
-                </p>
-                <div style="background-color:#0F172A; padding:10px; border-radius:6px; font-size:0.95rem; line-height:1.4;">
-                    {tec.get('rationale', 'Sin justificación técnica.')}
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-
-            # 2. News & Macro
-            nws = active_data["news"]
-            st.markdown(f"""
-            <div class="agent-card news-card">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <h4 style="margin:0; color:#C084FC;">📰 Macro & News Analyst</h4>
-                    {action_badge(nws.get('action', 'HOLD'))}
-                </div>
-                <p style="margin:4px 0 8px 0; color:#94A3B8; font-size:0.9rem;">
-                    <strong>Confianza:</strong> {nws.get('confidence', 50)}/100
-                </p>
-                <div style="background-color:#1E1B2E; padding:10px; border-radius:6px; font-size:0.95rem; line-height:1.4;">
-                    {nws.get('rationale', 'Sin contexto disponible.')}
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-
-            # 3. Adversarial Critic (Red Team)
-            crt = active_data["critic"]
-            attacks_items = "".join([f"<li style='margin-bottom:6px;'>💥 <strong>Ataque:</strong> {a}</li>" for a in crt.get('attacks', [])])
-            st.markdown(f"""
-            <div class="agent-card critic-card">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <h4 style="margin:0; color:#F87171;">🥊 Adversarial Critic (Red Team)</h4>
-                    {action_badge(crt.get('recommended_action', 'HOLD'))}
-                </div>
-                <p style="margin:4px 0 8px 0; color:#94A3B8; font-size:0.9rem;">
-                    <strong>RTR Robustness Score:</strong> <code>{crt.get('rtr_score', 50)}/100</code>
-                </p>
-                <div style="background-color:#2A1215; padding:10px; border-radius:6px; font-size:0.95rem; line-height:1.4;">
-                    <p style="margin:0 0 6px 0; color:#FCA5A5;"><strong>Punto Más Débil Identificado:</strong> {crt.get('weakest_point', 'Ninguno')}</p>
-                    <ul style="padding-left:18px; margin:0;">
-                        {attacks_items}
-                    </ul>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-
-        with c_right:
-            # 4. Portfolio Manager (Decisión Final)
-            dec = active_data["decision"]
-            action_val = dec.get("action", "HOLD")
-            action_color = "#34D399" if action_val == "COMPRAR" else ("#F87171" if action_val == "VENDER" else "#FBBF24")
-            guardrail_text = "⚠️ Fallback Guardrail Activado" if dec.get("_fallback") else "🛡️ Consenso Validado (Riesgo Controlado)"
-            
-            just_list = "".join([f"<li style='margin-bottom:8px;'>✓ {j}</li>" for j in dec.get("justification", [])])
-            
-            st.markdown(f"""
-            <div class="agent-card pm-card" style="border: 2px solid {action_color};">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 style="margin:0; color:#F59E0B;">🏛️ Portfolio Manager</h3>
-                    <span style="font-size:1.4rem; font-weight:800; color:{action_color};">{action_val}</span>
-                </div>
-                <p style="margin:8px 0; color:#CBD5E1;">
-                    <strong>Nivel de Confianza:</strong> {dec.get('confidence', 50)}/100
-                </p>
-                <div style="background-color:rgba(255,255,255,0.05); padding:6px 10px; border-radius:4px; font-size:0.85rem; margin-bottom:12px;">
-                    {guardrail_text}
-                </div>
-                <h5 style="margin:0 0 8px 0; color:#FDE68A;">Fundamento de la Decisión de Cartera:</h5>
-                <ul style="padding-left:18px; margin:0; line-height:1.45; font-size:0.95rem;">
-                    {just_list}
-                </ul>
-                <hr style="border-color:#334155; margin:16px 0 12px 0;">
-                <p style="margin:0; font-size:0.85rem; color:#94A3B8;">
-                    Fricción SAB considerada: {sab_commission*100:.2f}% | Restricción: Long-Only
-                </p>
-            </div>
-            """, unsafe_allow_html=True)
-
-            if st.button("📤 Exportar Decisión a Linear / CRM", use_container_width=True):
-                with st.spinner("Registrando ticket en Linear..."):
-                    res_lin = report_decision(dec, active_data.get("raw_debate", []), active_data.get("snapshot", ""), "Dashboard_Streamlit")
-                    if res_lin:
-                        st.success(f"Ticket creado: {res_lin.get('url')}")
-                    else:
-                        st.info("Guardado en `decisiones_auditoria.csv` (Linear en modo local).")
+        with st.status("Cascada en ejecución: Data Steward preparando "
+                       "el snapshot de ~250 variables...", expanded=True) as stt:
+            snapshot = steward.build_snapshot(
+                tickers_sel or list(config.BVL_TICKERS))
+            st.session_state["snapshot"] = snapshot
+            resultado = run_swarm(snapshot, client, on_event=on_event,
+                                  verbose=False)
+            dg = resultado["decision"].get("decision_global", "HOLD")
+            stt.update(label=f"Cascada completada: {dg} "
+                             f"({resultado['decision'].get('confianza')}/100)",
+                       state="complete")
+        st.session_state["eventos"] = resultado["eventos"]
+        st.session_state["resultado"] = {
+            "tesis": resultado["tesis"], "critic": resultado["critic"],
+            "compliance": resultado["compliance"],
+            "decision": resultado["decision"]}
+        resultado = st.session_state["resultado"]
+        dibujar_grafo(placeholder_grafo, st.session_state["eventos"])
+    elif reproducir:
+        evs = cargar_eventos(n=16)
+        if not evs:
+            st.warning("Aún no hay cascadas grabadas: pulsa 'Disparar "
+                       "Sinapsis' primero.")
+        else:
+            animar(placeholder_grafo, evs, pausa=0.25)
+            st.session_state["eventos"] = evs
+            st.session_state["resultado"] = resultado_desde_eventos(evs)
+            resultado = st.session_state["resultado"]
     else:
-        st.info("Haz clic en **'Ejecutar Debate Ahora'** para que los agentes analicen este activo en vivo.")
+        evs = st.session_state["eventos"]
+        if evs:
+            dibujar_grafo(placeholder_grafo, evs)
+        else:
+            dibujar_grafo(placeholder_grafo, [])
+            st.caption("Grafo en reposo. 'Disparar Sinapsis' enciende la "
+                       "cascada completa; cada flecha lleva la decisión y su "
+                       "confianza.")
 
+    st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+    st.markdown("**Cerebros del enjambre** (clic en un nodo para ver su rol)")
+    banner_decision(snapshot, resultado)
+    tarjetas_agentes(snapshot, resultado)
+
+# ====================== TAB 2: MATRIZ DE VARIABLES ============================
 with tab2:
-    st.subheader(f"Análisis Técnico de Alta Resolución: {selected_ticker}")
-    try:
-        raw_df, _ = fetch_bvl([selected_ticker], period=period)
-        s_series = raw_df[selected_ticker].dropna()
-    except Exception:
-        raw_df, _ = make_synthetic([selected_ticker], days=500)
-        s_series = raw_df[selected_ticker].dropna()
+    if not snapshot:
+        snapshot = steward.build_snapshot(
+            tickers_sel or list(config.BVL_TICKERS))
+        st.session_state["snapshot"] = snapshot
+    m = snapshot["meta"]
+    st.markdown(
+        f"**{m['n_variables']} variables activas** · {m['n_acciones']} "
+        f"acciones x 44 variables (40 tecnicas + 4 microestructura) + "
+        f"22 macro + sentimiento + riesgo portafolio + memoria · "
+        f"fuente: {m['fuente_bvl']}")
+    categoria = st.radio(
+        "Categoría", ["Técnicas (40 por acción)",
+                      "Fibonacci & Pareto (Áurea / 80-20)",
+                      "Riesgo y microestructura (16 por acción)",
+                      "Macro (22)", "Sentimiento", "Impacto en la decisión"],
+        horizontal=True)
 
-    sma50 = s_series.rolling(50).mean()
-    sma200 = s_series.rolling(200).mean()
-
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 5.5), sharex=True, gridspec_kw={'height_ratios': [2.8, 1.2]})
-    
-    ax1.plot(s_series.index, s_series.values, label=f"Precio {selected_ticker} (PEN)", color="#38BDF8", lw=1.8)
-    ax1.plot(sma50.index, sma50.values, label="SMA 50 (Medio Plazo)", color="#F59E0B", lw=1.2, ls="--")
-    ax1.plot(sma200.index, sma200.values, label="SMA 200 (Tendencia Principal)", color="#EF4444", lw=1.2, ls=":")
-    ax1.set_ylabel("Soles (PEN)")
-    ax1.legend(loc="upper left", frameon=False)
-    ax1.grid(alpha=0.2)
-
-    # RSI
-    delta = s_series.diff()
-    up = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
-    dn = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
-    rsi = 100 - 100 / (1 + up / dn)
-    
-    ax2.plot(rsi.index, rsi.values, color="#A855F7", lw=1.3, label="RSI(14)")
-    ax2.axhline(70, color="#EF4444", ls="--", alpha=0.5, label="Sobrecompra (70)")
-    ax2.axhline(30, color="#10B981", ls="--", alpha=0.5, label="Sobreventa (30)")
-    ax2.set_ylim(0, 100)
-    ax2.set_ylabel("RSI")
-    ax2.grid(alpha=0.2)
-    ax2.legend(loc="upper left", frameon=False)
-    
-    st.pyplot(fig)
-
-with tab3:
-    st.subheader(f"Simulación de Backtest con Fricción Real ({sab_commission*100:.2f}%)")
-    
-    if st.button("Correr Backtest Histórico del Enjambre", key="btn_bt_run"):
-        with st.spinner("Ejecutando backtest secuencial sin look-ahead bias..."):
-            clients = make_clients(offline=True)
-            s_bt = s_series
-            n_samples = 12
-            dates_sample = s_bt.index[::max(1, len(s_bt) // n_samples)]
-            
-            dec_history = {}
-            for dt in dates_sample:
-                cut_data = s_bt.loc[:dt]
-                if len(cut_data) < 210:
-                    continue
-                snap_slice = cut_data.to_frame(name=selected_ticker)
-                ind_slice = indicators(snap_slice)[selected_ticker]
-                trend_s = "alcista" if ind_slice["close"] > ind_slice["sma50"] > ind_slice["sma200"] else ("bajista" if ind_slice["close"] < ind_slice["sma50"] < ind_slice["sma200"] else "mixto")
-                snap_str = (f"- {selected_ticker}: cierre={ind_slice['close']:.2f} RSI14={ind_slice['rsi14']:.1f} "
-                            f"MACD={ind_slice['macd']:.2f} SMA50={ind_slice['sma50']:.2f} "
-                            f"SMA200={ind_slice['sma200']:.2f} ret_1m={ind_slice['pct_1m']:+.1f}% "
-                            f"ret_3m={ind_slice['pct_3m']:+.1f}% tendencia={trend_s}")
-                t_t = roles.technical_analyst(snap_str, clients["analyst"])
-                t_n = roles.news_analyst(snap_str, clients["news"])
-                cr = roles.adversarial_critic(snap_str, t_t, t_n, clients["critic"])
-                pm = roles.portfolio_manager(snap_str, [("Technical", str(t_t)), ("News", str(t_n)), ("Critic", str(cr))], clients["decision"])
-                dec_history[str(dt.date())] = pm["action"]
-            
-            res = run_backtest(s_bt, dec_history, commission=sab_commission, long_only=True)
-            
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Retorno Enjambre (Neto)", f"{(res['final_strategy'] - 1)*100:+.2f}%")
-            m2.metric("Retorno Buy & Hold", f"{(res['final_buy_hold'] - 1)*100:+.2f}%")
-            m3.metric("Sharpe Ratio", f"{res['sharpe']:.2f}")
-            m4.metric("Max Drawdown", f"{res['max_dd']*100:.2f}%")
-            
-            fig_eq, ax_eq = plt.subplots(figsize=(10, 4.2))
-            ax_eq.plot(res["strategy"].index, res["strategy"].values, label="Enjambre (Neto de Comisiones)", color="#10B981", lw=2)
-            ax_eq.plot(res["buy_hold"].index, res["buy_hold"].values, label="Buy & Hold (BVL)", color="#94A3B8", lw=1.5, ls="--")
-            for d, a in dec_history.items():
-                x = pd.Timestamp(d)
-                if a == "COMPRAR":
-                    ax_eq.axvline(x, color="#10B981", alpha=0.35, lw=1.2)
-                elif a == "VENDER":
-                    ax_eq.axvline(x, color="#EF4444", alpha=0.35, lw=1.2)
-            ax_eq.set_title(f"Curva de Crecimiento de Capital (Base 1.0) - {selected_ticker}")
-            ax_eq.set_ylabel("Equity")
-            ax_eq.legend(loc="upper left", frameon=False)
-            ax_eq.grid(alpha=0.25)
-            st.pyplot(fig_eq)
-
-with tab4:
-    st.subheader("📋 Registro Inmutable de Auditoría & Decisiones")
-    if os.path.exists("decisiones_auditoria.csv"):
-        df_audit = pd.read_csv("decisiones_auditoria.csv")
-        st.dataframe(df_audit.tail(20), width="stretch")
-        st.download_button(
-            "⬇️ Descargar Archivo CSV Completo",
-            df_audit.to_csv(index=False).encode("utf-8"),
-            "auditoria_enjambre_bvl.csv",
-            "text/csv"
-        )
+    tv = snapshot["tickers"]
+    if categoria.startswith("Técnicas"):
+        df = pd.DataFrame(tv).T[[c for c in steward.COLS_TECNICOS
+                                 if c in next(iter(tv.values()))]]
+        st.dataframe(df, use_container_width=True, height=320)
+        st.caption("Verde no aplica: revisa cada columna contra su rango. "
+                   "RSI>70 sobrecompra, <30 sobreventa · %B>80 banda superior.")
+    elif categoria.startswith("Fibonacci"):
+        cols_fp = getattr(steward, "COLS_FIBO_PARETO", [])
+        df_fp = pd.DataFrame(tv).T[[c for c in cols_fp if c in next(iter(tv.values()))]]
+        st.dataframe(df_fp, use_container_width=True, height=320)
+        st.caption("Armónicos de Fibonacci: Proporción Áurea (61.8%), Golden Pocket (61.8%-65%), "
+                   "Soportes/Resistencias armónicos y Principio de Pareto (80/20 POC y volumen).")
+    elif categoria.startswith("Riesgo"):
+        df = pd.DataFrame(tv).T[[c for c in steward.COLS_RIESGO
+                                 if c in next(iter(tv.values()))]]
+        st.dataframe(df, use_container_width=True, height=320)
+        st.caption("Microestructura BVL real: días sin volumen, Amihud y "
+                   "spread proxy Parkinson. Estas variables vetan señales.")
+    elif categoria.startswith("Macro"):
+        dfm = pd.DataFrame([{"variable": k, "valor": v}
+                            for k, v in snapshot["macro"].items()])
+        st.dataframe(dfm.set_index("variable"), use_container_width=True,
+                     height=420)
+    elif categoria.startswith("Sentimiento"):
+        s = snapshot["sentimiento"]
+        c1, c2 = st.columns([1, 2])
+        c1.metric("Polaridad", f"{s['polaridad_lexicon']:+.0f}/100")
+        c1.metric("Titulares", s["n_titulares"])
+        c1.caption(f"fuente: {s['fuente']} · sintético={s['es_sintetico']}")
+        c2.dataframe(pd.DataFrame(s["titulares"]), use_container_width=True,
+                     height=280)
     else:
-        st.info("Aún no hay decisiones registradas.")
+        from agents import offline_brain
+        filas = []
+        for t, v in tv.items():
+            v2 = dict(v, _ticker=t)
+            filas.append({
+                "acción": t,
+                "score técnico": offline_brain.score_tecnico(v2),
+                "penalización riesgo": offline_brain.score_riesgo(v2),
+                "score macro": offline_brain.score_macro(v2, snapshot["macro"]),
+                "score sector": offline_brain.score_sector(v2, snapshot),
+                "score noticias": offline_brain.score_noticias(
+                    v2, snapshot["sentimiento"]),
+            })
+        dfs = pd.DataFrame(filas).set_index("acción")
+        st.dataframe(dfs, use_container_width=True, height=240)
+        st.caption("Descomposición del voto: el Portfolio Manager pesa "
+                   "técnico 34% · riesgo 22% · macro 16% · sector 10% · "
+                   "noticias 8%, ajusta por RTR del crítico y bloquea por "
+                   "umbral de fricción 3x.")
+        fig = go.Figure()
+        for col in dfs.columns:
+            fig.add_trace(go.Bar(name=col, y=dfs.index, x=dfs[col],
+                                 orientation="h"))
+        fig.update_layout(barmode="relative", template="plotly_dark",
+                           paper_bgcolor="#0d1117", plot_bgcolor="#0d1117",
+                           height=360, title="Voto neto por acción "
+                                             "(riesgo resta, sector/macro suman)")
+        st.plotly_chart(fig, use_container_width=True)
+
+# ====================== TAB 3: BACKTEST ========================================
+with tab3:
+    st.markdown("**Walk-forward mensual 3 años** con el motor determinista "
+                "del enjambre. Costo de fricción 1.6% round-trip incluido "
+                "(SAB + CAVALI + IGV + spread). Benchmark: buy & hold "
+                "igual-ponderado.")
+    if st.button("Ejecutar Backtest 3y", type="primary"):
+        with st.spinner("Simulando 27 rebalanceos mensuales..."):
+            from backtest.engine import run_backtest
+            bt = run_backtest(tickers=tickers_sel or None)
+            st.session_state["bt"] = {
+                "metricas": bt["metricas"],
+                "equity": bt["equity"].tolist(),
+                "bench": bt["benchmark"].tolist(),
+                "fechas": [str(x.date()) for x in bt["equity"].index],
+                "decisiones": bt["decisiones"]}
+    bt = st.session_state.get("bt")
+    if bt:
+        mets = bt["metricas"]
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Retorno total", f"{mets['retorno_total_pct']}%")
+        k2.metric("CAGR", f"{mets['cagr_pct']}%")
+        k3.metric("Sharpe (mensual)", f"{mets['sharpe']}")
+        k4.metric("Máx. drawdown", f"{mets['max_drawdown_pct']}%")
+        k5.metric("vs Benchmark", f"{mets['exceso_vs_benchmark_pp']} pp",
+                  delta=f"{mets['exceso_vs_benchmark_pp']} pp")
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=bt["fechas"], y=bt["equity"],
+                                 name="Enjambre", line=dict(color="#d2a8ff",
+                                                            width=2.5)))
+        fig.add_trace(go.Scatter(x=bt["fechas"], y=bt["bench"],
+                                 name="Benchmark equal-weight",
+                                 line=dict(color="#8b949e", dash="dash")))
+        fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117",
+                           plot_bgcolor="#0d1117", height=420,
+                           title="Curva de capital (base 1.0) vs benchmark")
+        st.plotly_chart(fig, use_container_width=True)
+        st.caption(f"Motor: {mets['motor']} · datos: {mets['fuente_datos']} · "
+                   f"costo de fricción acumulado: {mets['costo_total_pct']}%")
+        with st.expander(f"Decisiones mensuales ({len(bt['decisiones'])})"):
+            st.dataframe(pd.DataFrame(bt["decisiones"]),
+                         use_container_width=True, height=320)
+    else:
+        st.info("Pulsa 'Ejecutar Backtest 3y' para simular la historia "
+                "completa con comisiones reales.")
+
+# ====================== TAB 4: AUDITORIA Y CUOTA ==============================
+with tab4:
+    c1, c2, c3 = st.columns(3)
+    n_ev = len(st.session_state.get("eventos") or [])
+    c1.metric("Sinapsis registradas", n_ev)
+    c2.metric("Llamadas Gemini (sesión)",
+              sum(l.get("llamadas", 0) for l in LEDGER))
+    c3.metric("Costo en soles", "S/ 0.00",
+              "capa gratuita Gemini Flash")
+    st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+
+    st.markdown("**Últimas decisiones auditadas** "
+                "(`auditoria/decisiones_auditoria.csv`)")
+    if os.path.exists(CSV_PATH):
+        df = pd.read_csv(CSV_PATH)
+        st.dataframe(df.tail(10), use_container_width=True, height=300)
+    else:
+        st.info("Sin decisiones auditadas aún.")
+    if LEDGER:
+        st.markdown("**Consumo de cuota gratuita por agente**")
+        st.dataframe(pd.DataFrame(LEDGER), use_container_width=True)
+
+    st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+    st.markdown("**Trazabilidad completa**")
+    st.caption("Cada cascada escribe: (1) una fila en decisiones_auditoria."
+               "csv con la decisión por acción y su justificación; "
+               "(2) una sinapsis por mensaje en auditoria/eventos.jsonl "
+               "(esto alimenta el grafo); (3) opcionalmente un Issue en "
+               "Linear con el debate completo (free tier: 250 issues). "
+               "El modo offline graba la misma traza sin gastar cuota.")

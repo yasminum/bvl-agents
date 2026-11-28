@@ -1,34 +1,134 @@
-"""Backtest vectorizado con costos de transaccion de la BVL.
+"""Backtest walk-forward: rebalanceo mensual con el motor determinista del
+enjambre, comisiones + slippage incluidos (0.8% por lado; 1.6% round-trip).
 
-- Comision configurable (escenario base 0.8% por cambio de posicion: rango
-  real de SAB peruana ~0.4%-1.0% + contribuciones BVL 0.0075% y SMV; ajusta
-  a la tarifa real de tu SAB).
-- long_only=True por defecto: la BVL spot no permite ventas en corto faciles
-  para el inversionista minorista; VENDER = cerrar posicion.
+Metodologia honesta:
+- En cada cierre de mes se recalculan las variables SOLO con datos pasados.
+- Pesos: score neto (technical 55% + riesgo 30% + fuerza sectorial 15%);
+  solo posiciones con score > umbral de conviccion; resto en caja (S/).
+- Costo: 0.8% del volumen rotado en cada rebalanceo (ida o vuelta).
+- Benchmark: portafolio igual-ponderado buy & hold de las mismas acciones.
+No usa macro historico (solo variables de precio): se declara en metricas.
 """
 import numpy as np
 import pandas as pd
 
-ACTION_MAP_LONG = {"COMPRAR": 1, "VENDER": 0, "HOLD": 0}
+import config
+from agents import offline_brain
+from analytics import indicators as ind
+from analytics import microstructure as micro
+from data import steward
+
+COSTO_UN_LADO = config.COSTO_FRICCION_RT / 2  # 0.8% por lado
 
 
-def run_backtest(closes, decisions, commission=0.008, long_only=True):
-    """closes: Series de precios; decisions: dict {fecha: 'COMPRAR'|'VENDER'|'HOLD'}."""
-    amap = ACTION_MAP_LONG if long_only else {"COMPRAR": 1, "VENDER": -1, "HOLD": 0}
-    rets = closes.pct_change().fillna(0)
-    position = pd.Series(0.0, index=closes.index)
-    for date, action in decisions.items():
-        idx = closes.index.searchsorted(pd.Timestamp(date))
-        idx = min(idx, len(closes) - 1)
-        position.iloc[idx:] = amap.get(action, 0)
-    trades = position.diff().abs().fillna(abs(position.iloc[0]))
-    strat = position.shift(1).fillna(0) * rets - trades * commission
-    eq_s = (1 + strat).cumprod()
-    eq_b = (1 + rets).cumprod()
-    return {"strategy": eq_s, "buy_hold": eq_b,
-            "final_strategy": float(eq_s.iloc[-1]),
-            "final_buy_hold": float(eq_b.iloc[-1]),
-            "sharpe": float(strat.mean() / (strat.std() + 1e-12) * np.sqrt(252)),
-            "max_dd": float((eq_s / eq_s.cummax() - 1).min()),
-            "n_trades": int((trades > 0).sum()),
-            "total_cost": float((trades * commission).sum())}
+def _variables_en_fecha(bvl_data, fecha):
+    """Snapshot reducido (solo precio/riesgo) calculado con datos <= fecha."""
+    contexto = {"tickers": {}}
+    for t, df in bvl_data.items():
+        hist = df.loc[:fecha]
+        if len(hist) < 120:
+            continue
+        v = ind.compute_ticker(hist) or {}
+        if not v:
+            continue
+        v.update(micro.compute_micro(hist))
+        v["_ticker"] = t
+        contexto["tickers"][t] = v
+    return contexto
+
+
+def _pesos_desde_contexto(contexto):
+    """Pesos objetivo desde los scores del motor determinista."""
+    scores = {}
+    for t, v in contexto["tickers"].items():
+        neto = (0.55 * offline_brain.score_tecnico(v) +
+                0.30 * offline_brain.score_riesgo(v) +
+                0.15 * offline_brain.score_sector(v, contexto))
+        scores[t] = neto
+    positivos = {t: s for t, s in scores.items()
+                 if s > config.UMBRAL_CONVICCION * 0.6}
+    if not positivos:
+        return {}
+    total = sum(positivos.values())
+    pesos = {t: min(s / total, config.MAX_POS_PCT / 100)
+             for t, s in positivos.items()}
+    # renormalizar si el tope por accion recorto algo
+    suma = sum(pesos.values())
+    if suma > 1:
+        pesos = {t: w / suma for t, w in pesos.items()}
+    return pesos
+
+
+def run_backtest(tickers=None, period=None):
+    try:
+        bvl_data, _ = steward.fetch_bvl_ohlcv(tickers, period)
+        if all(d.empty for d in bvl_data.values()):
+            raise ValueError("sin datos")
+        fuente = "yfinance real"
+    except Exception:
+        bvl_data, _ = steward.make_synthetic_ohlcv(tickers)
+        fuente = "sintetico declarado"
+
+    closes = pd.DataFrame({t: d["Close"] for t, d in bvl_data.items()
+                           if not d.empty}).dropna(how="all")
+    meses = closes.resample("ME").last().dropna(how="all").tail(27)
+    meses = meses[meses.index > meses.index[0]]  # 26 meses utiles + base
+
+    fechas = [meses.index[0]]
+    equity = [1.0]
+    bench = [1.0]
+    pesos_prev = {}
+    decisiones = []
+
+    for i in range(len(meses) - 1):
+        fecha, prox = meses.index[i], meses.index[i + 1]
+        # 1) decidir pesos con la informacion disponible en `fecha`
+        contexto = _variables_en_fecha(bvl_data, fecha)
+        nuevos = _pesos_desde_contexto(contexto)
+        # 2) costo de rotar el portafolio (ida o vuelta: 0.8%)
+        rotacion = sum(abs(nuevos.get(t, 0) - pesos_prev.get(t, 0))
+                       for t in set(nuevos) | set(pesos_prev))
+        costo = rotacion * COSTO_UN_LADO
+        # 3) rendimiento del mes siguiente con los pesos nuevos
+        rets = {}
+        for t in closes.columns:
+            tramo = closes[t].loc[fecha:prox].dropna()
+            rets[t] = (tramo.iloc[-1] / tramo.iloc[0] - 1) if len(tramo) > 1 \
+                else 0.0
+        ret = sum(nuevos.get(t, 0) * rets.get(t, 0) for t in nuevos)
+        equity.append(equity[-1] * (1 - costo) * (1 + ret))
+        # 4) benchmark igual-ponderado buy & hold
+        bench.append(bench[-1] * (1 + float(np.mean(list(rets.values())))))
+        fechas.append(prox)
+        pesos_prev = nuevos
+        decisiones.append({
+            "fecha": str(fecha.date()),
+            "n_posiciones": len(nuevos),
+            "posiciones": ", ".join(sorted(nuevos)) or "CAJA TOTAL",
+            "pesos_pct": {t: round(w * 100, 1) for t, w in nuevos.items()},
+            "costo_mes_pct": round(costo * 100, 3),
+            "retorno_mes_pct": round(ret * 100, 2),
+        })
+
+    eq = pd.Series(equity, index=fechas, name="enjambre")
+    bm = pd.Series(bench, index=fechas, name="benchmark")
+
+    r = eq.pct_change().dropna()
+    anios = max((eq.index[-1] - eq.index[0]).days / 365.25, 1e-9)
+    metricas = {
+        "retorno_total_pct": round((eq.iloc[-1] / eq.iloc[0] - 1) * 100, 1),
+        "cagr_pct": round(((eq.iloc[-1] / eq.iloc[0]) ** (1 / anios) - 1)
+                          * 100, 1),
+        "sharpe": round(float(r.mean() / r.std() * np.sqrt(12)), 2)
+        if len(r) > 3 and r.std() > 0 else None,
+        "max_drawdown_pct": round(float((eq / eq.cummax() - 1).min() * 100), 1),
+        "benchmark_retorno_pct": round((bm.iloc[-1] / bm.iloc[0] - 1) * 100, 1),
+        "costo_total_pct": round(sum(d["costo_mes_pct"]
+                                     for d in decisiones), 2),
+        "fuente_datos": fuente,
+        "motor": "determinista (technical+risk+sector; sin macro historico)",
+    }
+    metricas["exceso_vs_benchmark_pp"] = round(
+        metricas["retorno_total_pct"] - metricas["benchmark_retorno_pct"], 1)
+    return {"equity": eq, "benchmark": bm, "metricas": metricas,
+            "decisiones": decisiones, "n_decisiones": len(decisiones)}

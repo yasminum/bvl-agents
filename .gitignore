@@ -1,23 +1,23 @@
-# Entorno virtual y dependencias
+# NUNCA subir credenciales a GitHub
+.env
+*.key
+
+# Entorno virtual
 .venv/
 venv/
-ENV/
-env/
 
-# Variables de entorno y secretos
-.env
-*.env.local
-
-# Python cache
+# Python
 __pycache__/
-*.py[cod]
-*$py.class
+*.pyc
+*.pyo
+.pytest_cache/
 
-# Archivos de depuración y logs
-*.log
-.system_generated/
-
-# Archivos temporales de backtest
-*.tmp
+# Archivos temporales y zips
+*.zip
+bvl-agents-v3/
 curva_equity.png
-bvl-agents-gemini.zip
+*.log
+
+# Sistema
+.DS_Store
+Thumbs.db

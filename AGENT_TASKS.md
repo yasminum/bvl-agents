@@ -1,36 +1,20 @@
-# Micro-tareas para el Agent Manager de Antigravity (Gemini Flash, plan Free)
+# Micro-tareas delegables al agente de Antigravity (versión gratuita)
 
-Pega cada tarea como instruccion al agente de Antigravity con este proyecto
-abierto. Una tarea a la vez; pide siempre el plan antes de escribir codigo y
-verifica con `python -m pytest` (o corriendo el script indicado).
+Pega UNA tarea a la vez en el panel de agentes. Cada una es autocontenida,
+verificable y no requiere modelos de pago.
 
-## Tarea 1 - Validar tickers .LM
-Objetivo: confirmar que tickers del BVL_TICKERS de data/steward.py devuelven
-datos reales en yfinance (prueba CREDITC1.LM y ^SPBL25T primero). Los que
-fallen, marcalos en un comentario CANDIDATO_INVALIDO y sacalos de la lista
-por defecto. No cambies nada mas.
+| ID | Tarea (prompt corto) | Verificación |
+|----|----------------------|--------------|
+| T1 | Crea el venv e instala requirements.txt | `python -c "import yfinance, streamlit, pyvis, plotly, feedparser"` sin error |
+| T2 | Copia .env.example a .env y verifica el modelo Flash vigente con el endpoint /v1beta/models | `curl` lista modelos; GEMINI_MODEL actualizado |
+| T3 | Corre tests/smoke_test.py y pega la salida completa | Termina en "SMOKE TEST COMPLETO" |
+| T4 | Corre main.py --offline y resume la decisión por acción en una tabla | 5 filas con acción/peso/confianza |
+| T5 | Corre main.py --live y reporta RTR, vetos y tokens usados | ≤ 7 llamadas; costo S/ 0.00 |
+| T6 | Abre el dashboard, reproduce la última cascada y lista qué agente dice qué | 12 nodos + 16 sinapsis visibles |
+| T7 | Corre demo_backtest.py y comenta el resultado vs benchmark honestamente | Métricas + 25 rebalanceos |
+| T8 | Haz el commit y push a github.com/yasminum/bvl-agents (sin .env) | `git status` sin .env; push OK |
+| T9 | Mejora: añade RSI(2) de Connors y el ratio Sharpe de Sortino a indicators.py | smoke test sigue pasando; 46 vars/acción |
+| T10 | Mejora: guarda cada cascada también como Issue en Linear (reporting/linear_reporter.py ya existe) | Issue visible con el debate |
 
-## Tarea 2 - Walk-forward split
-Objetivo: agregar a demo_backtest.py un modo --walk-forward que separa
-train (primeros 70% de fechas) y test (30% final), corra el enjambre en
-ambos y reporte las metricas de cada tramo por separado. Sin cambiar el
-motor de backtest.
-
-## Tarea 3 - Ablacion del Critico
-Objetivo: agregar flag --sin-critico a demo_backtest.py que salte al
-Adversarial Critic y deje que el PM decida solo con las dos tesis. Guardar
-ambos resumenes (backtest_resumen.json y backtest_resumen_ablacion.json)
-para comparar el aporte del critico.
-
-## Tarea 4 - Data quality report
-Objetivo: que el Data Steward emita data_quality.json con: dias faltantes por
-ticker, outliers (retornos >4 sigma) y fuente usada (real o sintetico).
-
-## Tarea 5 - Reintentos con backoff
-Objetivo: en agents/gemini_client.py, ante HTTP 429 esperar 20 s y 60 s
-(exponencial) antes de fallar; maximo 2 esperas por llamada. Mantener el
-presupuesto GEMINI_MAX_CALLS.
-
-## Tarea 6 - Indicadores extra
-Objetivo: agregar ATR(14) y Bollinger (20, 2) al snapshot del Data Steward,
-con su test unitario correspondiente (serie sintetica con semilla fija).
+Reglas para el agente: no usar modelos de pago, no subir .env, no cambiar
+guardrails, todo número sale del snapshot o de la auditoría.
