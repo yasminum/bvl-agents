@@ -451,11 +451,12 @@ st.markdown(
     "debate es una sinapsis visible en el grafo · COMPRAR / VENDER / HOLD "
     "explicado variable por variable</span>", unsafe_allow_html=True)
 
-tab1, tab2, tab3, tab4 = st.tabs(
+tab1, tab2, tab3, tab4, tab5 = st.tabs(
     ["Cerebro Sináptico (grafo en vivo)",
-     "Matriz de Variables (~250)",
+     "Matriz de Variables (~367)",
      "Backtest 3 años",
-     "Auditoría y Cuota Gratuita"])
+     "Auditoría y Cuota Gratuita",
+     "Trading Autónomo & Portafolio"])
 
 # ====================== TAB 1: GRAFO SINAPTICO =================================
 with tab1:
@@ -705,3 +706,74 @@ with tab4:
                "(esto alimenta el grafo); (3) opcionalmente un Issue en "
                "Linear con el debate completo (free tier: 250 issues). "
                "El modo offline graba la misma traza sin gastar cuota.")
+
+# ====================== TAB 5: TRADING AUTONOMO & PORTAFOLIO ==================
+with tab5:
+    st.subheader("Motor de Ejecución Autónoma y Paper Portfolio BVL")
+    st.caption("Agentes operando de forma 100% desatendida. Cada ciclo genera deliberación sináptica, "
+               "evaluación de VETO de Compliance y rebalanceo de capital con comisiones reales de SAB (0.5%).")
+
+    from autonomous_trader import PaperBroker, AutonomousEngine, PORTFOLIO_PATH, TRADES_PATH
+
+    broker = PaperBroker()
+    snap = st.session_state.get("snapshot") or steward.cargar_snapshot()
+    precios = {t: snap.get("acciones", {}).get(t, {}).get("precio_actual", 0.0)
+               for t in (snap.get("acciones", {}) if snap else {})}
+    total_val = broker.get_portfolio_value(precios)
+    ret_pct = ((total_val - broker.initial_cash) / broker.initial_cash) * 100
+
+    col_m1, col_m2, col_m3, col_m4, col_m5 = st.columns(5)
+    col_m1.metric("Valor Portafolio", f"S/ {total_val:,.2f}", f"{ret_pct:+.2f}%")
+    col_m2.metric("Efectivo Líquido", f"S/ {broker.state.get('cash', 0):,.2f}")
+    col_m3.metric("Posiciones Activas", len(broker.state.get("positions", {})))
+    col_m4.metric("Trades Totales", broker.state.get("total_trades", 0))
+    col_m5.metric("Comisiones Pagadas", f"S/ {broker.state.get('total_commissions', 0):,.2f}")
+
+    st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+
+    c_b1, c_b2 = st.columns([1, 2])
+    with c_b1:
+        ejecutar_autonomo = st.button("Ejecutar 1 Ciclo Autónomo Ahora", type="primary", use_container_width=True)
+    with c_b2:
+        st.caption("Comando para correr en bucle desatendido continuo (24/7): `.\\.venv\\Scripts\\python autonomous_trader.py --interval 120`")
+
+    if ejecutar_autonomo:
+        with st.spinner("Enjambre deliberando y rebalanceando de forma autónoma..."):
+            engine = AutonomousEngine(offline_mode=(client is None), interval_seconds=60, ignore_market_hours=True)
+            res = engine.step()
+            st.session_state["eventos"] = cargar_eventos()
+            st.toast("Ciclo autónomo completado con éxito.")
+            st.rerun()
+
+    c_p1, c_p2 = st.columns([1, 1])
+    with c_p1:
+        st.markdown("**Posiciones en Cartera (BVL)**")
+        pos = broker.state.get("positions", {})
+        if pos:
+            pos_rows = []
+            for t, p in pos.items():
+                cur_p = precios.get(t, p.get("avg_cost", 0))
+                val = p.get("shares", 0) * cur_p
+                pnl = ((cur_p - p.get("avg_cost", cur_p)) / p.get("avg_cost", 1)) * 100 if p.get("avg_cost") else 0
+                pos_rows.append({
+                    "Ticker": t, "Acciones": p.get("shares", 0),
+                    "Costo Promedio (S/)": round(p.get("avg_cost", 0), 2),
+                    "Precio Mercado (S/)": round(cur_p, 2),
+                    "Valor Total (S/)": round(val, 2),
+                    "PnL (%)": f"{pnl:+.2f}%"
+                })
+            st.dataframe(pd.DataFrame(pos_rows), use_container_width=True)
+        else:
+            st.info("Sin posiciones activas en este momento (100% liquidez en soles).")
+
+    with c_p2:
+        st.markdown("**Registro Inmutable de Órdenes Ejecutadas (`trades.jsonl`)**")
+        if os.path.exists(TRADES_PATH):
+            with open(TRADES_PATH, "r", encoding="utf-8") as f:
+                lines = [json.loads(x) for x in f if x.strip()]
+            if lines:
+                st.dataframe(pd.DataFrame(lines).tail(10), use_container_width=True)
+            else:
+                st.caption("Sin órdenes ejecutadas aún.")
+        else:
+            st.caption("Esperando primera orden ejecutada.")
