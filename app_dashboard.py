@@ -132,8 +132,89 @@ FISICA_OBSIDIAN = {
 }
 
 
+CUSTOM_GRAPH_CSS_JS = """
+<style>
+  body { margin: 0 !important; background: #0d1117 !important; overflow: hidden; }
+  #mynetwork { border: 1px solid #30363d !important; border-radius: 12px; background: #0d1117 !important; }
+  .card { border: none !important; background: transparent !important; }
+</style>
+<script>
+window.addEventListener('load', function() {
+    function initSynapseEngine() {
+        var net = (typeof network !== 'undefined') ? network : window.network;
+        if (!net || !net.body || !net.body.data) {
+            setTimeout(initSynapseEngine, 80);
+            return;
+        }
+        
+        setTimeout(function() {
+            try { net.fit({ animation: { duration: 600, easingFunction: 'easeInOutQuad' } }); } catch(e){}
+        }, 200);
+        
+        var edges = net.body.data.edges.get();
+        if (!edges || edges.length === 0) return;
+        
+        // Crear 45 fotones de sinapsis activos viajando por las aristas
+        var particles = [];
+        for (var i = 0; i < 45; i++) {
+            var e = edges[Math.floor(Math.random() * edges.length)];
+            particles.push({
+                from: e.from,
+                to: e.to,
+                progress: Math.random(),
+                speed: 0.008 + Math.random() * 0.012,
+                color: (typeof e.color === 'object' && e.color) ? (e.color.color || '#38bdf8') : (e.color || '#38bdf8'),
+                size: 3.0 + Math.random() * 2.0
+            });
+        }
+        
+        net.on('afterDrawing', function(ctx) {
+            var pos = net.getPositions();
+            if (!pos) return;
+            
+            for (var i = 0; i < particles.length; i++) {
+                var p = particles[i];
+                var p1 = pos[p.from];
+                var p2 = pos[p.to];
+                if (!p1 || !p2) continue;
+                
+                p.progress += p.speed;
+                if (p.progress >= 1.0) {
+                    p.progress = 0;
+                    var ne = edges[Math.floor(Math.random() * edges.length)];
+                    p.from = ne.from;
+                    p.to = ne.to;
+                    p.color = (typeof ne.color === 'object' && ne.color) ? (ne.color.color || '#38bdf8') : (ne.color || '#38bdf8');
+                }
+                
+                var x = p1.x + (p2.x - p1.x) * p.progress;
+                var y = p1.y + (p2.y - p1.y) * p.progress;
+                
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(x, y, p.size, 0, Math.PI * 2);
+                ctx.fillStyle = p.color;
+                ctx.shadowColor = p.color;
+                ctx.shadowBlur = 14;
+                ctx.fill();
+                ctx.restore();
+            }
+        });
+        
+        function pulseLoop() {
+            net.redraw();
+            requestAnimationFrame(pulseLoop);
+        }
+        requestAnimationFrame(pulseLoop);
+    }
+    setTimeout(initSynapseEngine, 150);
+});
+</script>
+"""
+
+
 def dibujar_grafo(placeholder, eventos, activo=None, height=600):
-    """Grafo neuronal estilo Obsidian (vis.js via pyvis, tema oscuro)."""
+    """Grafo neuronal estilo Obsidian con sinapsis fotonicas animadas (vis.js)."""
     net = Network(height=f"{height}px", width="100%", bgcolor="#0d1117",
                   font_color="#e6edf3", directed=True, select_menu=False,
                   filter_menu=False, notebook=False, cdn_resources="remote")
@@ -148,34 +229,34 @@ def dibujar_grafo(placeholder, eventos, activo=None, height=600):
             font={"size": 15 if es_activo else 12, "color": "#e6edf3",
                   "face": "Segoe UI, Tahoma, sans-serif"})
     for ev in eventos:
-        # Solo las sinapsis decisivas llevan etiqueta visible; el resto se
-        # consulta al pasar el mouse (evita saturar el grafo).
         etiqueta = ev.get("label", "") if ev["kind"] in (
             "tesis", "rtr", "gate", "decision") else ""
         net.add_edge(
             ev["from"], ev["to"], label=etiqueta,
             title=ev.get("label", ""),
-            color=color_evento(ev), arrows="to",
-            width=2.5 if ev["kind"] in ("tesis", "decision", "gate") else 1.2,
-            font={"size": 10, "color": "#c9d1d9", "strokeWidth": 0,
+            color=color_evento(ev),
+            arrows={"to": {"enabled": True, "scaleFactor": 1.2}},
+            width=3.2 if ev["kind"] in ("tesis", "decision", "gate") else 2.2,
+            font={"size": 11, "color": "#f0f6fc", "strokeWidth": 2, "strokeColor": "#0d1117",
                   "face": "Segoe UI, Tahoma, sans-serif"})
     net.set_options(json.dumps(FISICA_OBSIDIAN))
     html = net.generate_html(notebook=False)
+    html = html.replace("</body>", CUSTOM_GRAPH_CSS_JS + "\n</body>")
     with placeholder.container():
         components.html(html, height=height + 10, scrolling=False)
 
 
 def color_evento(ev):
     if ev["kind"] == "tesis":
-        return config.EDGE_COLORS.get(ev.get("decision"), "#8b949e")
+        return config.EDGE_COLORS.get(ev.get("decision"), "#e3b341")
     if ev["kind"] == "decision":
-        return config.EDGE_COLORS.get(ev.get("decision"), "#8b949e")
+        return config.EDGE_COLORS.get(ev.get("decision"), "#e3b341")
     if ev["kind"] == "gate":
-        return "#f85149" if ev.get("decision") == "VETO" else "#ffa657"
+        return "#f85149" if ev.get("decision") == "VETO" else "#3fb950"
     if ev["kind"] == "rtr":
         rtr = ev.get("confianza") or 50
         return "#3fb950" if rtr >= 60 else "#d29922" if rtr >= 40 else "#f85149"
-    return "#30363d"
+    return "#38bdf8"
 
 
 def animar(placeholder, eventos, pausa=0.35, height=600):
@@ -440,6 +521,10 @@ with tab1:
             st.session_state["eventos"] = evs
             st.session_state["resultado"] = resultado_desde_eventos(evs)
             resultado = st.session_state["resultado"]
+    elif centrar:
+        evs = st.session_state.get("eventos", [])
+        dibujar_grafo(placeholder_grafo, evs)
+        st.toast("Grafo re-centrado.")
     else:
         evs = st.session_state["eventos"]
         if evs:
@@ -578,6 +663,10 @@ with tab3:
         with st.expander(f"Decisiones mensuales ({len(bt['decisiones'])})"):
             st.dataframe(pd.DataFrame(bt["decisiones"]),
                          use_container_width=True, height=320)
+    elif centrar:
+        evs = st.session_state.get("eventos", [])
+        dibujar_grafo(placeholder_grafo, evs)
+        st.toast("Grafo centrado.")
     else:
         st.info("Pulsa 'Ejecutar Backtest 3y' para simular la historia "
                 "completa con comisiones reales.")
@@ -598,6 +687,10 @@ with tab4:
     if os.path.exists(CSV_PATH):
         df = pd.read_csv(CSV_PATH)
         st.dataframe(df.tail(10), use_container_width=True, height=300)
+    elif centrar:
+        evs = st.session_state.get("eventos", [])
+        dibujar_grafo(placeholder_grafo, evs)
+        st.toast("Grafo centrado.")
     else:
         st.info("Sin decisiones auditadas aún.")
     if LEDGER:

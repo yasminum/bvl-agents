@@ -66,7 +66,7 @@ NODE_COLORS = {
     "AUDIT": "#7ee787",
 }
 EDGE_COLORS = {"COMPRAR": "#3fb950", "VENDER": "#f85149",
-               "HOLD": "#8b949e", "DATA": "#30363d", "VETO": "#f85149"}
+               "HOLD": "#e3b341", "DATA": "#38bdf8", "VETO": "#f85149"}
 
 NODO_LABELS = {
     "MERCADO": "MERCADO\n(yfinance)",
