@@ -54,11 +54,23 @@ class EventBus:
 
 
 def cargar_eventos(n=None):
-    """Lee el log de sinapsis (para reproducir la cascada en el dashboard)."""
+    """Lee el log de sinapsis de la ultima cascada completa."""
     if not os.path.exists(EVENTOS_PATH):
         return []
     with open(EVENTOS_PATH, encoding="utf-8") as f:
         lineas = [json.loads(x) for x in f if x.strip()]
+    if not lineas:
+        return []
+    # Encontrar inicio de la ultima cascada con origen en MERCADO
+    inicios = [i for i, x in enumerate(lineas) if x.get("from") == "MERCADO"]
+    if inicios:
+        idx = inicios[-1]
+        candidatos = lineas[idx:]
+        # Tomar los 16 eventos que conforman una cascada completa estandar
+        # (MERCADO -> DATA_STEWARD, 5 analistas x2, CRITIC, COMPLIANCE, MEMORY, PM, AUDIT)
+        if len(candidatos) >= 16:
+            return candidatos[:16]
+        return candidatos
     return lineas[-n:] if n else lineas
 
 

@@ -470,7 +470,7 @@ with tab1:
 
     # Estado inicial: cargar la ultima cascada grabada (interfaz nunca vacia)
     if "eventos" not in st.session_state:
-        st.session_state["eventos"] = cargar_eventos(n=16)
+        st.session_state["eventos"] = cargar_eventos()
     if "resultado" not in st.session_state:
         st.session_state["resultado"] = (
             resultado_desde_eventos(st.session_state["eventos"])
@@ -512,7 +512,7 @@ with tab1:
         resultado = st.session_state["resultado"]
         dibujar_grafo(placeholder_grafo, st.session_state["eventos"])
     elif reproducir:
-        evs = cargar_eventos(n=16)
+        evs = cargar_eventos()
         if not evs:
             st.warning("Aún no hay cascadas grabadas: pulsa 'Disparar "
                        "Sinapsis' primero.")
