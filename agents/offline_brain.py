@@ -427,6 +427,40 @@ def pm(snapshot, tesis, critic_o, compliance, memoria):
                          "confianza": _confianza(neto),
                          "score_neto": round(neto, 1)}
 
+    # Optimización Multiobjetivo Evolutiva de 2.ª Generación (SPEA2)
+    # Reemplaza la agregación lineal simple por búsqueda de soluciones en la Frontera de Pareto
+    tickers_list = list(snapshot["tickers"].keys())
+    spea2_metrics_info = None
+    if compliance.get("aprobado", False) and any(d["action"] == "COMPRAR" for d in por_ticker.values()):
+        try:
+            from analytics.moea_spea2 import run_spea2_optimizer
+            exp_rets = np.array([max(0.01, por_ticker[t]["score_neto"] / 100.0) for t in tickers_list])
+            vols = np.array([max(0.05, (snapshot["tickers"][t].get("vol_60d") or 25.0) / 100.0) for t in tickers_list])
+            cov_mat = np.diag(vols ** 2)
+            cvars = np.array([abs(snapshot["tickers"][t].get("cvar95_1d_pct") or 5.0) / 100.0 for t in tickers_list])
+            amihuds = np.array([max(0.0001, (snapshot["tickers"][t].get("amihud_60d") or 0.05) / 10.0) for t in tickers_list])
+
+            spea2_res = run_spea2_optimizer(
+                tickers=tickers_list,
+                expected_returns=exp_rets,
+                cov_matrix=cov_mat,
+                cvar_per_asset=cvars,
+                amihud_penalties=amihuds,
+                pop_size=30,
+                archive_size=15,
+                generations=20,
+                max_weight_per_asset=config.MAX_POS_PCT / 100.0
+            )
+            best_w = spea2_res.get("best_weights", {})
+            for t in tickers_list:
+                if por_ticker[t]["action"] == "COMPRAR":
+                    por_ticker[t]["peso_pct"] = best_w.get(t, por_ticker[t]["peso_pct"])
+            spea2_metrics_info = spea2_res.get("spea2_metrics")
+            lasr_val = spea2_res.get("best_metrics", {}).get("lasr", 0)
+            just.append(f"Optimización MOEA SPEA2 (2.ª Gen): Asignación no dominada con Spacing S={spea2_metrics_info.get('spacing')} y LASR={lasr_val}.")
+        except Exception as e:
+            just.append(f"Fallo auxiliar en SPEA2: {e}")
+
     nets = [d["score_neto"] for d in por_ticker.values()]
     neto_global = float(np.mean(nets)) if nets else 0
     global_acc = _accion(neto_global)

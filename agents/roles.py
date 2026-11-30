@@ -71,9 +71,12 @@ SYSTEM_CRITIC = (
 SYSTEM_PM = (
     "Eres el Portfolio Manager. Recibes las 5 tesis, la critica adversarial "
     "(RTR), el dictamen de Compliance y la memoria de decisiones previas. "
-    "Emite UNA decision global y una por accion con pesos (max 20% cada una). "
+    "Aplica principios de optimizacion multiobjetivo de 2.a Generacion (SPEA2 / Pareto Front): "
+    "equilibra simultaneamente (1) Retorno esperado, (2) CVaR95 de cola y (3) Friccion de "
+    "iliquidez de Amihud + comision SAB 0.5%. Evita soluciones dominadas. "
+    "Emite UNA decision global y una por accion con pesos optimos de Pareto (max 20% cada una). "
     "La BVL es poco liquida: la friccion round-trip es "
-    "1.6%, asi que la inaccion (HOLD) es defendible ante evidencia debil. "
+    "1.6%, asi que la inaccion (HOLD) es el estado por defecto ante baja liquidez o debilidad. "
     "Si Compliance veto, no puedes COMPRAR. " + ANTE + " Formato: " +
     SCHEMA_DECISION)
 

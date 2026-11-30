@@ -451,12 +451,13 @@ st.markdown(
     "debate es una sinapsis visible en el grafo · COMPRAR / VENDER / HOLD "
     "explicado variable por variable</span>", unsafe_allow_html=True)
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
     ["Cerebro Sináptico (grafo en vivo)",
      "Matriz de Variables (~367)",
      "Backtest 3 años",
      "Auditoría y Cuota Gratuita",
-     "Trading Autónomo & Portafolio"])
+     "Trading Autónomo & Portafolio",
+     "Frontera de Pareto & MOEA (SPEA2)"])
 
 # ====================== TAB 1: GRAFO SINAPTICO =================================
 with tab1:
@@ -777,3 +778,123 @@ with tab5:
                 st.caption("Sin órdenes ejecutadas aún.")
         else:
             st.caption("Esperando primera orden ejecutada.")
+
+# ====================== TAB 6: FRONTERA DE PARETO & MOEA (SPEA2) ==============
+with tab6:
+    st.subheader("Optimización Multiobjetivo Evolutiva de 2.ª Generación (SPEA2)")
+    st.caption("Superación de la agregación lineal simple (1.ª Gen): Búsqueda simultánea en la Frontera de Pareto "
+               "equilibrando (1) Retorno Esperado E[R], (2) CVaR95 de cola y (3) Fricción de Iliquidez Amihud + SAB.")
+
+    import plotly.graph_objects as go
+    from analytics.moea_spea2 import run_spea2_optimizer
+
+    snap_moea = st.session_state.get("snapshot") or steward.cargar_snapshot()
+    tickers_moea = list(snap_moea.get("tickers", {}).keys())
+
+    if tickers_moea:
+        c_opt1, c_opt2, c_opt3 = st.columns([1, 1, 1])
+        n_gens = c_opt1.slider("Generaciones Evolutivas", min_value=10, max_value=50, value=25, step=5)
+        n_pop = c_opt2.slider("Tamaño de Población (N)", min_value=20, max_value=80, value=40, step=10)
+        re_run = c_opt3.button("Re-optimizar Frontera SPEA2", type="primary", use_container_width=True)
+
+        # Construir vectores de entrada para SPEA2 desde el snapshot real
+        rets_arr = np.array([max(0.02, (snap_moea["tickers"][t].get("roc_3m") or 5.0) / 100.0) for t in tickers_moea])
+        vols_arr = np.array([max(0.05, (snap_moea["tickers"][t].get("vol_60d") or 25.0) / 100.0) for t in tickers_moea])
+        cov_arr = np.diag(vols_arr ** 2)
+        cvars_arr = np.array([abs(snap_moea["tickers"][t].get("cvar95_1d_pct") or 5.0) / 100.0 for t in tickers_moea])
+        amihuds_arr = np.array([max(0.0001, (snap_moea["tickers"][t].get("amihud_60d") or 0.05) / 10.0) for t in tickers_moea])
+
+        spea2_out = run_spea2_optimizer(
+            tickers=tickers_moea,
+            expected_returns=rets_arr,
+            cov_matrix=cov_arr,
+            cvar_per_asset=cvars_arr,
+            amihud_penalties=amihuds_arr,
+            pop_size=n_pop,
+            archive_size=n_pop // 2,
+            generations=n_gens,
+            max_weight_per_asset=config.MAX_POS_PCT / 100.0
+        )
+
+        p_front = spea2_out["pareto_front"]
+        m_spea2 = spea2_out["spea2_metrics"]
+        b_mets = spea2_out["best_metrics"]
+
+        # Métricas Cuantitativas de Desempeño Evolutivo
+        m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+        m_col1.metric("Espaciamiento (S)", f"{m_spea2.get('spacing', 0):.4f}", "0 = Uniforme (Zitzler)")
+        m_col2.metric("Generational Distance (GD)", f"{m_spea2.get('gd', 0):.4f}", "Convergencia a PF_true")
+        m_col3.metric("Soluciones No Dominadas", len(p_front), "Archivo Elitista")
+        m_col4.metric("Mejor LASR", f"{b_mets.get('lasr', 0):.3f}", "Sharpe Ajustado por Iliquidez")
+
+        st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+
+        # Gráfico Interactivo de la Frontera de Pareto
+        col_g1, col_g2 = st.columns([3, 2])
+        with col_g1:
+            st.markdown("**Espacio de Objetivos: Retorno Esperado vs CVaR95 vs Fricción**")
+            if p_front:
+                df_pareto = pd.DataFrame(p_front)
+                fig_pareto = go.Figure()
+
+                # Puntos de la frontera no dominada
+                fig_pareto.add_trace(go.Scatter(
+                    x=df_pareto["cvar95_pct"],
+                    y=df_pareto["retorno_pct"],
+                    mode="markers+lines",
+                    marker=dict(
+                        size=10,
+                        color=df_pareto["friccion_pct"],
+                        colorscale="Viridis",
+                        showscale=True,
+                        colorbar=dict(title="Fricción (%)")
+                    ),
+                    line=dict(color="#38bdf8", width=1.5, dash="dot"),
+                    name="Frente de Pareto (SPEA2)",
+                    text=[f"LASR: {r['lasr']}<br>Pesos: {r['pesos']}" for r in p_front],
+                    hoverinfo="text+x+y"
+                ))
+
+                # Solución Óptima Elegida por el Decisor (Máximo LASR)
+                best_idx = df_pareto["lasr"].idxmax()
+                best_row = df_pareto.loc[best_idx]
+                fig_pareto.add_trace(go.Scatter(
+                    x=[best_row["cvar95_pct"]],
+                    y=[best_row["retorno_pct"]],
+                    mode="markers",
+                    marker=dict(size=18, color="#f59e0b", symbol="star", line=dict(color="#ffffff", width=2)),
+                    name="Portafolio Óptimo (PM)"
+                ))
+
+                fig_pareto.update_layout(
+                    paper_bgcolor="#0d1117",
+                    plot_bgcolor="#0d1117",
+                    font=dict(color="#e6edf3"),
+                    xaxis=dict(title="Riesgo de Cola CVaR95 (%) [Minimizar]", gridcolor="#21262d"),
+                    yaxis=dict(title="Retorno Proyectado 3m (%) [Maximizar]", gridcolor="#21262d"),
+                    margin=dict(l=40, r=40, t=30, b=40),
+                    height=420
+                )
+                st.plotly_chart(fig_pareto, use_container_width=True)
+
+        with col_g2:
+            st.markdown("**Asignación de Pesos en el Portafolio Óptimo (SPEA2)**")
+            best_weights = spea2_out["best_weights"]
+            if best_weights:
+                df_w = pd.DataFrame([{"Ticker": t, "Peso (%)": f"{w}%"} for t, w in best_weights.items()])
+                st.dataframe(df_w, use_container_width=True)
+                st.info(f"**Veredicto Multiobjetivo:**\n"
+                        f"- Retorno Proyectado: **+{b_mets.get('retorno_proyectado_pct')}%**\n"
+                        f"- Riesgo CVaR95: **{b_mets.get('cvar95_pct')}%**\n"
+                        f"- Fricción Estimada (SAB+Amihud): **{b_mets.get('friccion_pct')}%**\n"
+                        f"- Liquidity-Adjusted Sharpe Ratio: **{b_mets.get('lasr')}**")
+
+        st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+        st.markdown("**Fundamento Teórico: Por qué 2.ª Generación (SPEA2) vs 1.ª Generación (Agregación Lineal)**")
+        st.markdown("""
+        1. **Incapacidad de la Agregación Lineal ($w_1 f_1 + w_2 f_2$):** La BVL presenta escalones discretos de liquidez y comisiones no lineales. La suma ponderada proyecta líneas rectas de iso-costo que **nunca pueden descubrir soluciones en zonas cóncavas o discontinuas** de la frontera.
+        2. **Preservación Elitista de Archivo ($\bar{N}$):** SPEA2 garantiza que las mejores combinaciones históricas de riesgo/retorno no se pierdan por mutación aleatoria.
+        3. **Estimación de Densidad $k$-NN y Truncado Iterativo:** Evita el apiñamiento de portafolios similares y garantiza una cobertura homogénea del espacio de decisión mediante la métrica de **Espaciamiento ($S$)**.
+        """)
+    else:
+        st.info("Cargue datos de la BVL para visualizar la optimización multiobjetivo.")
