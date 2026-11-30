@@ -157,12 +157,12 @@ def adversarial_critic(snapshot, tesis, client=None):
 
 def portfolio_manager(snapshot, tesis, critic_o, compliance, memoria,
                       client=None, retries=3):
-    """Decision final. SIN fallback offline: tras N fallos -> HOLD."""
+    """Decision final anclada a SPEA2 + enforcement programatico de VETO Compliance."""
+    spea2_anchor = offline_brain.pm(snapshot, tesis, critic_o, compliance, memoria)
     if client is None:
-        r = offline_brain.pm(snapshot, tesis, critic_o, compliance, memoria)
-        r["_fallback"] = False
-        r["_modo"] = "offline"
-        return r
+        spea2_anchor["_fallback"] = False
+        spea2_anchor["_modo"] = "offline"
+        return spea2_anchor
     debate = "\n\n".join(
         f"[{rol.upper()}] {json.dumps(t, ensure_ascii=False)[:900]}"
         for rol, t in tesis.items())
@@ -171,6 +171,8 @@ def portfolio_manager(snapshot, tesis, critic_o, compliance, memoria,
             json.dumps(critic_o, ensure_ascii=False)[:1200] +
             "\n\nCOMPLIANCE (obligatorio):\n" +
             json.dumps(compliance, ensure_ascii=False)[:1200] +
+            "\n\nOPTIMIZACION MULTIOBJETIVO SPEA2 (pesos de referencia en Frontera de Pareto):\n" +
+            json.dumps(spea2_anchor.get("por_ticker", {}), ensure_ascii=False)[:900] +
             "\n\nMEMORIA:\n" + steward.bloque_memoria(snapshot) +
             "\n\nRIESGO:\n" + steward.bloque_riesgo(snapshot) +
             "\n\nEmite la decision final global y por accion.")
@@ -179,6 +181,21 @@ def portfolio_manager(snapshot, tesis, critic_o, compliance, memoria,
             d = client.chat_json(SYSTEM_PM, user, agente="PM")
             if not isinstance(d, dict) or "decision_global" not in d:
                 raise ValueError("JSON sin decision_global")
+            # Enforcement programatico irrompible: si Compliance veto, prohibido COMPRAR
+            if not compliance.get("aprobado", False):
+                if d.get("decision_global") == "COMPRAR":
+                    d["decision_global"] = "HOLD"
+                for tk, tk_d in (d.get("por_ticker") or {}).items():
+                    if isinstance(tk_d, dict) and tk_d.get("action") == "COMPRAR":
+                        tk_d["action"] = "HOLD"
+                        tk_d["peso_pct"] = 0
+            # Acotar todo peso_pct al tope institucional (20%)
+            for tk, tk_d in (d.get("por_ticker") or {}).items():
+                if isinstance(tk_d, dict):
+                    if tk_d.get("action") == "HOLD":
+                        tk_d["peso_pct"] = 0
+                    else:
+                        tk_d["peso_pct"] = min(config.MAX_POS_PCT, max(0, int(tk_d.get("peso_pct") or 0)))
             d["_fallback"] = False
             d["_modo"] = "gemini-flash"
             return d

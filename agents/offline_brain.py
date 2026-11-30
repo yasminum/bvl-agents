@@ -433,11 +433,13 @@ def pm(snapshot, tesis, critic_o, compliance, memoria):
     spea2_metrics_info = None
     if compliance.get("aprobado", False) and any(d["action"] == "COMPRAR" for d in por_ticker.values()):
         try:
-            from analytics.moea_spea2 import run_spea2_optimizer
-            exp_rets = np.array([max(0.01, por_ticker[t]["score_neto"] / 100.0) for t in tickers_list])
-            vols = np.array([max(0.05, (snapshot["tickers"][t].get("vol_60d") or 25.0) / 100.0) for t in tickers_list])
-            cov_mat = np.diag(vols ** 2)
-            cvars = np.array([abs(snapshot["tickers"][t].get("cvar95_1d_pct") or 5.0) / 100.0 for t in tickers_list])
+            from analytics.moea_spea2 import run_spea2_optimizer, build_factor_covariance
+            exp_rets = np.array([
+                max(0.015, por_ticker[t]["score_neto"] / 200.0) if por_ticker[t]["action"] == "COMPRAR" else -0.05
+                for t in tickers_list
+            ])
+            cov_mat = build_factor_covariance(tickers_list, snapshot["tickers"])
+            cvars = np.array([abs(snapshot["tickers"][t].get("cvar95_1d_pct") or 3.5) / 100.0 for t in tickers_list])
             amihuds = np.array([max(0.0001, (snapshot["tickers"][t].get("amihud_60d") or 0.05) / 10.0) for t in tickers_list])
 
             spea2_res = run_spea2_optimizer(
@@ -446,18 +448,24 @@ def pm(snapshot, tesis, critic_o, compliance, memoria):
                 cov_matrix=cov_mat,
                 cvar_per_asset=cvars,
                 amihud_penalties=amihuds,
-                pop_size=30,
-                archive_size=15,
-                generations=20,
-                max_weight_per_asset=config.MAX_POS_PCT / 100.0
+                pop_size=36,
+                archive_size=18,
+                generations=25,
+                max_weight_per_asset=config.MAX_POS_PCT / 100.0,
+                seed=42
             )
             best_w = spea2_res.get("best_weights", {})
             for t in tickers_list:
                 if por_ticker[t]["action"] == "COMPRAR":
-                    por_ticker[t]["peso_pct"] = best_w.get(t, por_ticker[t]["peso_pct"])
+                    por_ticker[t]["peso_pct"] = max(5, best_w.get(t, por_ticker[t]["peso_pct"]))
+                else:
+                    por_ticker[t]["peso_pct"] = 0
             spea2_metrics_info = spea2_res.get("spea2_metrics")
             lasr_val = spea2_res.get("best_metrics", {}).get("lasr", 0)
-            just.append(f"Optimización MOEA SPEA2 (2.ª Gen): Asignación no dominada con Spacing S={spea2_metrics_info.get('spacing')} y LASR={lasr_val}.")
+            just.append(
+                f"Optimización MOEA SPEA2 (2.ª Gen): Asignación no dominada con "
+                f"Spacing S={spea2_metrics_info.get('spacing')}, GD={spea2_metrics_info.get('gd')} y LASR={lasr_val}."
+            )
         except Exception as e:
             just.append(f"Fallo auxiliar en SPEA2: {e}")
 

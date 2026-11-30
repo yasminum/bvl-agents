@@ -718,8 +718,8 @@ with tab5:
 
     broker = PaperBroker()
     snap = st.session_state.get("snapshot") or steward.cargar_snapshot()
-    precios = {t: snap.get("acciones", {}).get(t, {}).get("precio_actual", 0.0)
-               for t in (snap.get("acciones", {}) if snap else {})}
+    precios = {t: float(snap.get("tickers", {}).get(t, {}).get("precio") or 0.0)
+               for t in (snap.get("tickers", {}) if snap else {})}
     total_val = broker.get_portfolio_value(precios)
     ret_pct = ((total_val - broker.initial_cash) / broker.initial_cash) * 100
 
@@ -786,7 +786,8 @@ with tab6:
                "equilibrando (1) Retorno Esperado E[R], (2) CVaR95 de cola y (3) Fricción de Iliquidez Amihud + SAB.")
 
     import plotly.graph_objects as go
-    from analytics.moea_spea2 import run_spea2_optimizer
+    from analytics.moea_spea2 import run_spea2_optimizer, build_factor_covariance
+    from agents import offline_brain
 
     snap_moea = st.session_state.get("snapshot") or steward.cargar_snapshot()
     tickers_moea = list(snap_moea.get("tickers", {}).keys())
@@ -797,11 +798,19 @@ with tab6:
         n_pop = c_opt2.slider("Tamaño de Población (N)", min_value=20, max_value=80, value=40, step=10)
         re_run = c_opt3.button("Re-optimizar Frontera SPEA2", type="primary", use_container_width=True)
 
-        # Construir vectores de entrada para SPEA2 desde el snapshot real
-        rets_arr = np.array([max(0.02, (snap_moea["tickers"][t].get("roc_3m") or 5.0) / 100.0) for t in tickers_moea])
-        vols_arr = np.array([max(0.05, (snap_moea["tickers"][t].get("vol_60d") or 25.0) / 100.0) for t in tickers_moea])
-        cov_arr = np.diag(vols_arr ** 2)
-        cvars_arr = np.array([abs(snap_moea["tickers"][t].get("cvar95_1d_pct") or 5.0) / 100.0 for t in tickers_moea])
+        # Construir retorno esperado compuesto (Técnico + Riesgo + Momentum 3m) y covarianza factorial
+        exp_list = []
+        for t in tickers_moea:
+            v_tk = dict(snap_moea["tickers"][t], _ticker=t)
+            s_comp = 0.55 * offline_brain.score_tecnico(v_tk) + 0.30 * offline_brain.score_riesgo(v_tk)
+            roc3 = float(v_tk.get("roc_3m") or 0.0)
+            # Retorno proyectado trimestral acotado por calidad fundamental/técnica
+            ret_est = max(0.012, (0.6 * (s_comp / 100.0) + 0.4 * (roc3 / 100.0)) + 0.04)
+            exp_list.append(ret_est)
+
+        rets_arr = np.array(exp_list)
+        cov_arr = build_factor_covariance(tickers_moea, snap_moea["tickers"])
+        cvars_arr = np.array([abs(snap_moea["tickers"][t].get("cvar95_1d_pct") or 3.5) / 100.0 for t in tickers_moea])
         amihuds_arr = np.array([max(0.0001, (snap_moea["tickers"][t].get("amihud_60d") or 0.05) / 10.0) for t in tickers_moea])
 
         spea2_out = run_spea2_optimizer(
@@ -813,7 +822,8 @@ with tab6:
             pop_size=n_pop,
             archive_size=n_pop // 2,
             generations=n_gens,
-            max_weight_per_asset=config.MAX_POS_PCT / 100.0
+            max_weight_per_asset=config.MAX_POS_PCT / 100.0,
+            seed=42
         )
 
         p_front = spea2_out["pareto_front"]

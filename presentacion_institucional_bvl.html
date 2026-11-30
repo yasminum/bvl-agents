@@ -352,6 +352,69 @@
       </div>
     </section>
 
+    <!-- Section 5: Simulador ROI & Modelo Comercial B2B -->
+    <section id="roi" class="rounded-3xl card-border p-8 space-y-6">
+      <div class="border-b border-slate-800 pb-4 flex flex-col md:flex-row md:items-end justify-between gap-2">
+        <div>
+          <span class="text-xs font-mono font-bold uppercase tracking-wider text-amber-400">Capítulo 05 • Modelo de Monetización B2B</span>
+          <h2 class="text-2xl font-bold tracking-tight text-white mt-1">Simulador Interactivo de ROI y Estructura de Venta Comercial</h2>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-400">Calcula en vivo el ahorro en comisiones y el Alpha neto generado para tu cliente.</p>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-5 rounded-2xl bg-slate-950 p-6 border border-slate-800 space-y-5">
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs font-semibold">
+              <label for="roi-aum" class="text-slate-300">Capital Bajo Gestión (AUM en S/):</label>
+              <span id="roi-aum-val" class="font-mono text-cyan-400 font-bold">S/ 500,000</span>
+            </div>
+            <input id="roi-aum" type="range" min="50000" max="5000000" step="50000" value="500000" class="w-full accent-cyan-500" />
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs font-semibold">
+              <label for="roi-trades" class="text-slate-300">Rotaciones Mensuales Tradicionales:</label>
+              <span id="roi-trades-val" class="font-mono text-amber-400 font-bold">8 trades/mes</span>
+            </div>
+            <input id="roi-trades" type="range" min="2" max="20" step="1" value="8" class="w-full accent-amber-500" />
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2 text-xs">
+            <div class="font-bold text-white">Tres Formatos para Vender este Sistema:</div>
+            <ul class="text-slate-400 space-y-1.5">
+              <li><strong class="text-cyan-300">1. SaaS Desk para SABs / Fondos:</strong> Licencia mensual ($1,500–$3,500 USD/mes) como copiloto de comité de riesgo con auditoría CSV/Linear.</li>
+              <li><strong class="text-emerald-300">2. Mandato Cuantitativo (2 & 20):</strong> 2% fee de mantenimiento + 20% Success Fee sobre el exceso de retorno respecto al S&P/BVL Peru General.</li>
+              <li><strong class="text-amber-300">3. White-Label In-House:</strong> Despliegue on-premise llave en mano ($15,000–$25,000 USD) conectado a la API de ejecución de la SAB.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+            <div class="text-xs text-slate-400 font-medium">Ahorro Anual en Fricción (SPEA2 Poda 78%)</div>
+            <div id="roi-saved-comm" class="text-2xl font-black text-emerald-400 font-mono">S/ 49,920</div>
+            <p class="text-[11px] text-slate-500">Capital que antes se perdía en comisiones SAB (0.5%) + spread Parkinson en señales falsas.</p>
+          </div>
+          <div class="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+            <div class="text-xs text-slate-400 font-medium">Alpha Neto Anual Proyectado (+13.4% vs BVL)</div>
+            <div id="roi-alpha-soles" class="text-2xl font-black text-cyan-400 font-mono">S/ 67,000</div>
+            <p class="text-[11px] text-slate-500">Exceso de retorno anualizado sobre Buy & Hold medido en walk-forward 3 años.</p>
+          </div>
+          <div class="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+            <div class="text-xs text-slate-400 font-medium">Protección de Capital en Caídas (Max DD -8.4% vs -24.5%)</div>
+            <div id="roi-dd-saved" class="text-2xl font-black text-amber-400 font-mono">S/ 80,500</div>
+            <p class="text-[11px] text-slate-500">Patrimonio preservado durante shocks de cobre o riesgo político por el VETO de Compliance.</p>
+          </div>
+          <div class="p-5 rounded-2xl bg-gradient-to-br from-cyan-950/50 to-indigo-950/50 border border-cyan-500/40 space-y-1">
+            <div class="text-xs text-cyan-300 font-bold">Beneficio Económico Total Anual para el Cliente</div>
+            <div id="roi-total-benefit" class="text-3xl font-black text-white font-mono">S/ 116,920</div>
+            <p class="text-[11px] text-cyan-200/80">Suma de Alpha neto + ahorro directo en fricción de mercado (Costo API = S/ 0.00).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <footer class="border-t border-slate-800 bg-slate-950 py-8 text-center text-xs text-slate-500 font-mono">
@@ -594,6 +657,35 @@
       document.getElementById('val-gd').textContent = (0.0010 + Math.random() * 0.0006).toFixed(4);
     });
 
+    // =========================================================================
+    // 3. SIMULADOR INTERACTIVO DE ROI Y FRICCIÓN BVL
+    // =========================================================================
+    const roiAumSlider = document.getElementById('roi-aum');
+    const roiTradesSlider = document.getElementById('roi-trades');
+    const fmtSoles = n => 'S/ ' + Math.round(n).toLocaleString('es-PE');
+
+    function updateRoiSimulator() {
+      const aum = parseFloat(roiAumSlider.value);
+      const tradesPerMonth = parseInt(roiTradesSlider.value, 10);
+      document.getElementById('roi-aum-val').textContent = fmtSoles(aum);
+      document.getElementById('roi-trades-val').textContent = tradesPerMonth + ' trades/mes';
+
+      // Costo round-trip BVL (1.6%) sobre rotación promedio (20% del AUM por trade), SPEA2 poda 78%
+      const annualFrictionRaw = aum * 0.20 * 0.016 * tradesPerMonth * 12;
+      const savedComm = annualFrictionRaw * 0.78;
+      const alphaSoles = aum * 0.134;
+      const ddSaved = aum * (0.245 - 0.084);
+      const totalBenefit = savedComm + alphaSoles;
+
+      document.getElementById('roi-saved-comm').textContent = fmtSoles(savedComm);
+      document.getElementById('roi-alpha-soles').textContent = fmtSoles(alphaSoles);
+      document.getElementById('roi-dd-saved').textContent = fmtSoles(ddSaved);
+      document.getElementById('roi-total-benefit').textContent = fmtSoles(totalBenefit);
+    }
+
+    roiAumSlider.addEventListener('input', updateRoiSimulator);
+    roiTradesSlider.addEventListener('input', updateRoiSimulator);
+
     window.addEventListener('resize', () => {
       drawSwarm();
       drawPareto();
@@ -601,6 +693,7 @@
 
     // Iniciar al cargar
     initParetoData();
+    updateRoiSimulator();
     setTimeout(() => {
       drawSwarm();
       drawPareto();

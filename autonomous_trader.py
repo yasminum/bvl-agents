@@ -18,7 +18,7 @@ from data import steward
 from agents import gemini_client, roles
 from agents.compliance import evaluate as evaluate_compliance
 from agents.roles import portfolio_manager
-from main import run_swarm, cargar_eventos, EVENTOS_PATH
+from main import run_swarm, cargar_eventos, audit_csv, EVENTOS_PATH
 
 logging.basicConfig(
     level=logging.INFO,
@@ -69,12 +69,16 @@ class PaperBroker:
             pos_val += pos.get("shares", 0) * price
         return self.state["cash"] + pos_val
 
-    def execute_rebalance(self, ticker, target_pct, current_price, reason=""):
-        """Rebalancea posición al porcentaje meta del portafolio."""
+    def execute_rebalance(self, ticker, target_pct, current_price, reason="",
+                          spread_pct=0.4, all_prices=None):
+        """Rebalancea posición al porcentaje meta aplicando comisión SAB (0.5%)
+        y slippage dinámico por mitad de spread de Parkinson."""
         if current_price <= 0:
             return None
 
-        total_eq = self.get_portfolio_value({ticker: current_price})
+        price_map = dict(all_prices or {})
+        price_map[ticker] = current_price
+        total_eq = self.get_portfolio_value(price_map)
         target_value = total_eq * (target_pct / 100.0)
 
         current_pos = self.state["positions"].get(ticker, {"shares": 0, "avg_cost": current_price})
@@ -82,24 +86,28 @@ class PaperBroker:
         current_val = current_shares * current_price
 
         diff_val = target_value - current_val
-        shares_diff = int(diff_val / current_price)
+        half_spread = max(0.0, float(spread_pct or 0.4)) / 200.0  # mitad del spread en decimal
+        exec_price = round(current_price * (1.0 + half_spread if diff_val > 0 else 1.0 - half_spread), 4)
+        shares_diff = int(diff_val / exec_price)
 
         if shares_diff == 0:
             return None
 
         trade_type = "COMPRA" if shares_diff > 0 else "VENTA"
-        nominal = abs(shares_diff) * current_price
+        nominal = abs(shares_diff) * exec_price
+        slippage_soles = abs(shares_diff) * abs(exec_price - current_price)
         comm = nominal * self.commission_pct
 
         if trade_type == "COMPRA":
             total_cost = nominal + comm
             if total_cost > self.state["cash"]:
-                # Ajustar a efectivo disponible
-                shares_diff = int((self.state["cash"] * 0.99) / (current_price * (1 + self.commission_pct)))
+                # Ajustar a efectivo disponible con reserva de 1%
+                shares_diff = int((self.state["cash"] * 0.99) / (exec_price * (1 + self.commission_pct)))
                 if shares_diff <= 0:
                     log.warning(f"Efectivo insuficiente para compra de {ticker}")
                     return None
-                nominal = shares_diff * current_price
+                nominal = shares_diff * exec_price
+                slippage_soles = abs(shares_diff) * abs(exec_price - current_price)
                 comm = nominal * self.commission_pct
                 total_cost = nominal + comm
 
@@ -112,7 +120,8 @@ class PaperBroker:
             shares_to_sell = min(abs(shares_diff), current_shares)
             if shares_to_sell <= 0:
                 return None
-            nominal = shares_to_sell * current_price
+            nominal = shares_to_sell * exec_price
+            slippage_soles = shares_to_sell * abs(current_price - exec_price)
             comm = nominal * self.commission_pct
             net_proceeds = nominal - comm
             self.state["cash"] += net_proceeds
@@ -124,7 +133,7 @@ class PaperBroker:
             shares_diff = -shares_to_sell
 
         self.state["total_trades"] += 1
-        self.state["total_commissions"] += comm
+        self.state["total_commissions"] = round(self.state.get("total_commissions", 0.0) + comm, 4)
         self.save()
 
         record = {
@@ -132,19 +141,21 @@ class PaperBroker:
             "ticker": ticker,
             "side": trade_type,
             "shares": abs(shares_diff),
-            "price": current_price,
+            "mid_price": current_price,
+            "fill_price": exec_price,
+            "slippage_soles": round(slippage_soles, 2),
             "nominal": round(nominal, 2),
             "commission": round(comm, 2),
             "reason": reason,
             "cash_after": round(self.state["cash"], 2),
-            "equity_total": round(self.get_portfolio_value({ticker: current_price}), 2)
+            "equity_total": round(self.get_portfolio_value(price_map), 2)
         }
 
         os.makedirs(AUDIT_DIR, exist_ok=True)
         with open(TRADES_PATH, "a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-        log.info(f"EJECUCION AUTONOMA: {trade_type} {abs(shares_diff)} acc. {ticker} @ S/ {current_price:.2f} | Eq: S/ {record['equity_total']:,.2f}")
+        log.info(f"EJECUCION AUTONOMA: {trade_type} {abs(shares_diff)} acc. {ticker} @ S/ {exec_price:.2f} (mid S/ {current_price:.2f}) | Eq: S/ {record['equity_total']:,.2f}")
         return record
 
 
@@ -186,6 +197,8 @@ class AutonomousEngine:
         # 2. Correr la deliberación de los 12 agentes
         log.info(f"Deliberación del Enjambre con {snapshot['meta']['n_variables']} variables...")
         resultado = run_swarm(snapshot, self.client, verbose=False)
+        modo_str = "offline" if self.client is None else "gemini-flash"
+        audit_csv(resultado, snapshot, modo_str)
 
         decision = resultado.get("decision", {})
         action_global = decision.get("decision_global", "HOLD")
@@ -200,12 +213,17 @@ class AutonomousEngine:
             log.warning(f"VETO DE COMPLIANCE ACTIVADO: Operación bloqueada. Motivo: {', '.join(compliance.get('vetos', []))}")
             return resultado
 
-        # 4. Ejecución autónoma si la confianza supera umbral (> 65%)
+        # 4. Ejecución autónoma con precios reales y spread de Parkinson
+        tickers_snap = snapshot.get("tickers", {})
+        all_prices = {t: float(v.get("precio") or 0.0) for t, v in tickers_snap.items()}
         por_ticker = decision.get("por_ticker", {})
+
         for ticker, t_dec in por_ticker.items():
             t_action = t_dec.get("action", "HOLD")
-            t_target_pct = t_dec.get("peso_pct", 0.0)
-            px = snapshot.get("acciones", {}).get(ticker, {}).get("precio_actual", 0.0)
+            t_target_pct = float(t_dec.get("peso_pct") or 0.0)
+            t_info = tickers_snap.get(ticker, {})
+            px = float(t_info.get("precio") or 0.0)
+            spread_pk = float(t_info.get("spread_parkinson_pct") or 0.4)
 
             if px <= 0:
                 continue
@@ -215,14 +233,18 @@ class AutonomousEngine:
                     ticker=ticker,
                     target_pct=t_target_pct,
                     current_price=px,
-                    reason=f"Compra autónoma PM conf={confidence}% | RTR={critic.get('rtr_score')}%"
+                    reason=f"Compra autónoma PM conf={confidence}% | RTR={critic.get('rtr_score')}%",
+                    spread_pct=spread_pk,
+                    all_prices=all_prices
                 )
             elif t_action == "VENDER":
                 self.broker.execute_rebalance(
                     ticker=ticker,
                     target_pct=0.0,
                     current_price=px,
-                    reason=f"Venta autónoma PM conf={confidence}% | RTR={critic.get('rtr_score')}%"
+                    reason=f"Venta autónoma PM conf={confidence}% | RTR={critic.get('rtr_score')}%",
+                    spread_pct=spread_pk,
+                    all_prices=all_prices
                 )
 
         return resultado

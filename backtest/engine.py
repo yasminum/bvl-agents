@@ -37,24 +37,57 @@ def _variables_en_fecha(bvl_data, fecha):
     return contexto
 
 
-def _pesos_desde_contexto(contexto):
-    """Pesos objetivo desde los scores del motor determinista."""
+def _pesos_desde_contexto(contexto, pesos_prev=None):
+    """Pesos objetivo optimizados en la Frontera de Pareto via SPEA2 (2.a Gen)."""
+    from analytics.moea_spea2 import run_spea2_optimizer, build_factor_covariance
+
+    tickers = list(contexto["tickers"].keys())
+    if not tickers:
+        return {}
+
     scores = {}
     for t, v in contexto["tickers"].items():
         neto = (0.55 * offline_brain.score_tecnico(v) +
                 0.30 * offline_brain.score_riesgo(v) +
                 0.15 * offline_brain.score_sector(v, contexto))
         scores[t] = neto
+
     positivos = {t: s for t, s in scores.items()
                  if s > config.UMBRAL_CONVICCION * 0.6}
     if not positivos:
         return {}
-    total = sum(positivos.values())
-    pesos = {t: min(s / total, config.MAX_POS_PCT / 100)
-             for t, s in positivos.items()}
-    # renormalizar si el tope por accion recorto algo
+
+    exp_rets = np.array([
+        max(0.015, scores[t] / 180.0) if t in positivos else -0.05
+        for t in tickers
+    ])
+    cov_mat = build_factor_covariance(tickers, contexto["tickers"])
+    cvars = np.array([abs(contexto["tickers"][t].get("cvar95_1d_pct") or 3.5) / 100.0 for t in tickers])
+    amihuds = np.array([max(0.0001, (contexto["tickers"][t].get("amihud_60d") or 0.05) / 10.0) for t in tickers])
+    prev_w = np.array([float((pesos_prev or {}).get(t, 0.0)) for t in tickers]) if pesos_prev else None
+
+    spea2_res = run_spea2_optimizer(
+        tickers=tickers,
+        expected_returns=exp_rets,
+        cov_matrix=cov_mat,
+        cvar_per_asset=cvars,
+        amihud_penalties=amihuds,
+        prev_weights=prev_w,
+        pop_size=30,
+        archive_size=15,
+        generations=18,
+        max_weight_per_asset=config.MAX_POS_PCT / 100.0,
+        seed=42
+    )
+    best_w = spea2_res.get("best_weights", {})
+    pesos = {t: min(w / 100.0, config.MAX_POS_PCT / 100.0)
+             for t, w in best_w.items() if t in positivos and w > 0}
+    if not pesos:
+        total = sum(positivos.values())
+        pesos = {t: min(s / total, config.MAX_POS_PCT / 100.0)
+                 for t, s in positivos.items()}
     suma = sum(pesos.values())
-    if suma > 1:
+    if suma > 1.0:
         pesos = {t: w / suma for t, w in pesos.items()}
     return pesos
 
@@ -84,7 +117,7 @@ def run_backtest(tickers=None, period=None):
         fecha, prox = meses.index[i], meses.index[i + 1]
         # 1) decidir pesos con la informacion disponible en `fecha`
         contexto = _variables_en_fecha(bvl_data, fecha)
-        nuevos = _pesos_desde_contexto(contexto)
+        nuevos = _pesos_desde_contexto(contexto, pesos_prev)
         # 2) costo de rotar el portafolio (ida o vuelta: 0.8%)
         rotacion = sum(abs(nuevos.get(t, 0) - pesos_prev.get(t, 0))
                        for t in set(nuevos) | set(pesos_prev))
