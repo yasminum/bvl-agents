@@ -127,6 +127,24 @@ def fetch_underlying_context(symbol: str) -> Dict[str, Any]:
     dn = (-diff.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rsi14 = float((100 - 100 / (1 + up / dn.replace(0, np.nan))).iloc[-1])
 
+    # Próxima fecha real de Resultados Trimestrales (Alerta IV Crush — Najarian p. 144)
+    next_earnings_str = None
+    days_to_earnings = None
+    try:
+        cal = yf.Ticker(symbol).calendar
+        if isinstance(cal, dict) and cal.get("Earnings Date"):
+            ed_raw = cal["Earnings Date"][0] if isinstance(cal["Earnings Date"], list) else cal["Earnings Date"]
+            if hasattr(ed_raw, "date"):
+                ed_dt = ed_raw.date()
+            elif isinstance(ed_raw, date):
+                ed_dt = ed_raw
+            else:
+                ed_dt = datetime.strptime(str(ed_raw)[:10], "%Y-%m-%d").date()
+            next_earnings_str = ed_dt.isoformat()
+            days_to_earnings = (ed_dt - date.today()).days
+    except Exception:
+        pass
+
     return {
         "symbol": symbol,
         "nombre": UNIVERSE_OPTIONS.get(symbol, {}).get("nombre", symbol),
@@ -143,35 +161,51 @@ def fetch_underlying_context(symbol: str) -> Dict[str, Any]:
         "fibo_618": round(fibo_618, 2),
         "key_support": round(key_support, 2),
         "rsi14": round(rsi14, 1),
+        "next_earnings_date": next_earnings_str,
+        "days_to_earnings": days_to_earnings,
         "bvl_bridge": load_bvl_swarm_bridge(symbol),
         "fetched_at": datetime.now().isoformat(timespec="seconds"),
     }
 
 
-def _select_expirations(expirations: List[str], min_dte: int = 18, max_dte: int = 65) -> List[Dict[str, Any]]:
-    """Filtra fechas de vencimiento dentro de la ventana óptima (preferencia 30–45 DTE)."""
+def _select_expirations(expirations: List[str], min_dte: int = 7, max_dte: int = 110) -> List[Dict[str, Any]]:
+    """Selecciona hasta 5 vencimientos escalonados (corto, sweet spot 30-45d y medio plazo)
+    para mapear la superficie completa Strike × Vencimiento."""
     today = date.today()
-    out = []
+    all_valid = []
     for exp_str in expirations:
         try:
             exp_dt = datetime.strptime(exp_str, "%Y-%m-%d").date()
             dte = (exp_dt - today).days
             if min_dte <= dte <= max_dte:
-                out.append({"expiration": exp_str, "dte": dte})
+                all_valid.append({"expiration": exp_str, "dte": dte})
         except ValueError:
             continue
-    # Si no hubo en ventana estricta, tomar las 2 más cercanas > 10 DTE
-    if not out:
+    if not all_valid:
         for exp_str in expirations:
             try:
                 exp_dt = datetime.strptime(exp_str, "%Y-%m-%d").date()
                 dte = (exp_dt - today).days
-                if dte >= 10:
-                    out.append({"expiration": exp_str, "dte": dte})
+                if dte >= 5:
+                    all_valid.append({"expiration": exp_str, "dte": dte})
             except ValueError:
                 continue
-        out = out[:2]
-    return sorted(out, key=lambda x: abs(x["dte"] - 35))[:3]
+        return all_valid[:4]
+
+    # Seleccionar vencimientos más cercanos a hitos institucionales: 14d, 30d, 45d, 65d, 95d
+    targets = [14, 30, 45, 65, 95]
+    chosen = {}
+    for tgt in targets:
+        best = min(all_valid, key=lambda x: abs(x["dte"] - tgt))
+        chosen[best["expiration"]] = best
+    # Si quedaron menos de 4 y hay más disponibles, completar
+    if len(chosen) < 4:
+        for item in all_valid:
+            if item["expiration"] not in chosen:
+                chosen[item["expiration"]] = item
+            if len(chosen) >= 5:
+                break
+    return sorted(chosen.values(), key=lambda x: x["dte"])
 
 
 def _enrich_side(df_side: pd.DataFrame, side: str, spot: float, hv30: float,
@@ -180,7 +214,7 @@ def _enrich_side(df_side: pd.DataFrame, side: str, spot: float, hv30: float,
     """Enriquece una tabla de CALLs o PUTs con BSM exacto, NBBO/fallback y UOA (Najarian)."""
     if df_side is None or df_side.empty:
         return []
-    lo_mult, hi_mult = (0.55, 1.05) if side == "PUT" else (0.95, 1.45)
+    lo_mult, hi_mult = (0.70, 1.12) if side == "PUT" else (0.88, 1.30)
     df_f = df_side[(df_side["strike"] >= spot * lo_mult) & (df_side["strike"] <= spot * hi_mult)].copy()
     if df_f.empty:
         return []
@@ -263,7 +297,7 @@ def _enrich_side(df_side: pd.DataFrame, side: str, spot: float, hv30: float,
     return rows
 
 
-def fetch_puts_chain(symbol: str, min_dte: int = 18, max_dte: int = 65) -> Dict[str, Any]:
+def fetch_puts_chain(symbol: str, min_dte: int = 7, max_dte: int = 110) -> Dict[str, Any]:
     """
     Descarga cadenas reales completas (CALLs y PUTs) en ventana 21–55 DTE,
     calcula Griegas BSM exactas, Put/Call Skew, Expected Move 1-SD (Najarian p.141)

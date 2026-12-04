@@ -31,6 +31,7 @@ from paper_options_broker import SmallAccountOptionsBroker, TRADES_LOG
 from options_swarm import (
     OPTIONS_AGENTS, AGENT_LABELS, AGENT_COLORS, run_options_swarm
 )
+from strike_dte_predictor import predict_optimal_strike_dte
 
 st.set_page_config(
     page_title="BVL / USA Options Quant POC — Bull Put Credit Spreads",
@@ -217,7 +218,16 @@ spreads = scan_bull_put_spreads(
 
 # ------------------------- HEADER KPIs ---------------------------------------
 em = ctx.get("expected_move_1sd", {})
+earn_dt = ctx.get("next_earnings_date")
+earn_days = ctx.get("days_to_earnings")
+earn_badge = (
+    f" · 📅 Próximos Earnings: **{earn_dt}** (en {earn_days} días — Alerta IV Crush activa)"
+    if earn_dt and earn_days is not None else ""
+)
 st.markdown(f"## {symbol} · {ctx['nombre']}")
+st.caption(
+    f"🤖 **Sistema de Apoyo a Decisiones con IA (EFITEC · Cumplimiento Ley 31814 Perú — Supervisión Humana Obligatoria · No constituye asesoría financiera)**{earn_badge}"
+)
 k1, k2, k3, k4, k5, k6 = st.columns(6)
 k1.metric("Precio Spot", f"${ctx['spot']:.2f}", f"RSI14: {ctx['rsi14']}")
 k2.metric("IV ATM / HV30", f"{ctx['atm_iv_pct']:.1f}%", f"HV30: {ctx['hv30']*100:.1f}%")
@@ -226,12 +236,14 @@ k4.metric("Expected Move 1-SD", f"±${em.get('move_usd', 0):.2f}", f"[${em.get('
 k5.metric("Put/Call Vol Ratio", f"{ctx.get('pc_vol_ratio', 1.0):.2f}x", f"UOA: {len(bundle.get('uoa_alerts', []))} alertas")
 k6.metric("Estrategia IA Najarian", swarm_res["ticket"]["strategy_name"].split(" (")[0], f"Conf: {swarm_res['ticket']['confidence']}/100")
 
-tab0, tab1, tab2, tab3, tab4 = st.tabs([
-    "🧠 Enjambre IA Predictor (10 Agentes · Najarian)",
-    "Escáner Bull Put & CSP vs Spread",
-    "Auditoría Adversarial & Monte Carlo",
+tab_pred, tab0, tab1, tab2, tab3, tab4, tab_gov = st.tabs([
+    "🎯 Predictor Strike × Vencimiento",
+    "🧠 Enjambre IA (10 Agentes)",
+    "Escáner Bull Put & CSP",
+    "Monte Carlo & VRP",
     "Puente BVL + HeatSeeker UOA",
-    "Paper Broker (Cuenta Pequeña)",
+    "Paper Broker",
+    "⚖️ Gobernanza Ley 31814",
 ])
 
 broker = SmallAccountOptionsBroker(
@@ -239,6 +251,135 @@ broker = SmallAccountOptionsBroker(
     max_risk_per_trade_pct=float(max_risk_pct),
     max_portfolio_bpr_pct=float(max_bpr_pct),
 )
+
+# ========================= TAB PRED: STRIKE × VENCIMIENTO (MILIMÉTRICO) ======
+with tab_pred:
+    st.markdown("### 🎯 Predictor Milimétrico de Strike y Vencimiento (Superficie 2D en Vivo)")
+    st.caption(
+        "Responde la decisión crítica del trader SAB: ¿Qué Strike exacto y qué Fecha de Vencimiento (DTE) pedir? "
+        "Combina valoración física (volatilidad forward GARCH + deriva técnica/UOA), eficiencia Theta/Gamma, liquidez NBBO y alerta real de Resultados Trimestrales."
+    )
+
+    p_col1, p_col2 = st.columns([1.4, 2.0])
+    with p_col1:
+        mode_map = {
+            "VENDER PUT (Cobrar prima / Comprar con descuento)": "VENDER_PUT",
+            "VENDER CALL (Covered Call / Ingreso extra)": "VENDER_CALL",
+            "COMPRAR CALL (Alcista · Riesgo limitado a prima)": "COMPRAR_CALL",
+            "COMPRAR PUT (Bajista / Seguro de acciones)": "COMPRAR_PUT",
+        }
+        mode_label = st.radio(
+            "Perfil de Operación del Cliente SAB (¿Compra o Vende?):",
+            options=list(mode_map.keys()),
+            horizontal=False,
+        )
+        pred_mode = mode_map[mode_label]
+
+    pred_out = predict_optimal_strike_dte(
+        bundle,
+        mode=pred_mode,
+        account_size=float(account_size),
+        max_risk_pct=float(max_risk_pct),
+    )
+
+    with p_col2:
+        best_p = pred_out.get("best")
+        if best_p:
+            earn_warn = "⚠️ **CRUZA EARNINGS (Riesgo IV Crush / Gap)**" if best_p["crosses_earnings"] else "✅ **Libre de Earnings (Sin riesgo IV Crush)**"
+            st.markdown(f"#### 🏆 Recomendación Milimétrica Top #1 — `{pred_mode.replace('_', ' ')}`")
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Strike Óptimo", f"${best_p['strike']:.1f}", f"{best_p['moneyness']} · Δ {best_p['delta']:+.2f}")
+            m2.metric("Vencimiento Óptimo", f"{best_p['expiration']}", f"{best_p['dte']} DTE")
+            m3.metric("Prob. Ganar Real", f"{best_p['prob_profit_real_pct']:.1f}%", f"BE: ${best_p['breakeven']:.2f}")
+            m4.metric("Score Milimétrico", f"{best_p['score']:.1f} / 100", f"Edge: {best_p['mispricing_pct']:+.1f}%")
+
+            st.info(
+                f"**Precio Mercado:** `${best_p['exec_price']:.2f}` vs **Valor Justo Físico:** `${best_p['fair_value_real']:.2f}` "
+                f"(**EV estimado:** `${best_p['ev_usd']:+.2f}`/contrato · **OI:** `{best_p['openInterest']}` · **Bid-Ask:** `{best_p['spread_pct']:.1f}%`)\n\n"
+                f"**Por qué este Vencimiento:** {best_p['dte_note']} · {earn_warn}\n\n"
+                f"**Deriva Física Calibrada:** `{pred_out['mu_real_pct']:+.1f}%` anual ({pred_out['drift_note']})."
+            )
+        else:
+            st.warning("No se encontraron contratos líquidos suficientes para este perfil en la cadena actual.")
+
+    st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+
+    # Heatmap 2D interactivo: Strike (eje Y) × Vencimiento (eje X)
+    all_rows = pred_out.get("all_rows", [])
+    if all_rows:
+        df_all = pd.DataFrame(all_rows)
+        df_all["exp_col"] = df_all.apply(
+            lambda r: f"{r['expiration']} ({r['dte']}d){' ⚠️E' if r['crosses_earnings'] else ''}", axis=1
+        )
+        # Mantener los 16 strikes más cercanos al Spot para un Heatmap nítido
+        unique_strikes = sorted(df_all["strike"].unique(), key=lambda k: abs(k - ctx["spot"]))[:16]
+        df_hm = df_all[df_all["strike"].isin(unique_strikes)].copy()
+        exp_order = [x["Vencimiento"] + (" ⚠️E" if "SÍ" in x["Cruza Earnings"] else "") for x in pred_out["dte_comparison"]]
+        # Alinear columnas reales presentes en df_hm
+        present_exps = [c for c in exp_order if c in df_hm["exp_col"].values] or sorted(df_hm["exp_col"].unique())
+
+        piv_score = df_hm.pivot_table(index="strike", columns="exp_col", values="score", aggfunc="max").reindex(columns=present_exps)
+        piv_prob = df_hm.pivot_table(index="strike", columns="exp_col", values="prob_profit_real_pct", aggfunc="max").reindex(columns=present_exps)
+        piv_px = df_hm.pivot_table(index="strike", columns="exp_col", values="exec_price", aggfunc="mean").reindex(columns=present_exps)
+
+        # Texto enriquecido en cada celda del Heatmap
+        hover_txt = []
+        cell_txt = []
+        for k_val in piv_score.index:
+            row_h, row_t = [], []
+            for col_e in piv_score.columns:
+                sc = piv_score.loc[k_val, col_e]
+                pr = piv_prob.loc[k_val, col_e]
+                px = piv_px.loc[k_val, col_e]
+                if pd.notna(sc):
+                    row_t.append(f"{sc:.0f}")
+                    row_h.append(f"Strike ${k_val:.1f} | {col_e}<br>Score: {sc:.1f}/100<br>Prob. Ganar Real: {pr:.1f}%<br>Prima: ${px:.2f}")
+                else:
+                    row_t.append("")
+                    row_h.append("Sin liquidez")
+            hover_txt.append(row_h)
+            cell_txt.append(row_t)
+
+        h_col1, h_col2 = st.columns([1.35, 1.0])
+        with h_col1:
+            fig_hm = go.Figure(data=go.Heatmap(
+                z=piv_score.values,
+                x=list(piv_score.columns),
+                y=[f"${k:.1f}" for k in piv_score.index],
+                text=cell_txt,
+                texttemplate="%{text}",
+                hovertext=hover_txt,
+                hoverinfo="text",
+                colorscale="Viridis",
+                zmin=35, zmax=95,
+                colorbar=dict(title="Score (0-100)"),
+            ))
+            fig_hm.update_layout(
+                title=f"Mapa de Calor Predictivo (Strike × Vencimiento) — {symbol} · {pred_mode.replace('_', ' ')}",
+                paper_bgcolor="#0b0f19", plot_bgcolor="#0b0f19", font=dict(color="#e6edf3"),
+                xaxis=dict(title="Fecha de Vencimiento (DTE · ⚠️E = Cruza Earnings)"),
+                yaxis=dict(title="Strike ($ USD)"),
+                height=440, margin=dict(l=60, r=30, t=50, b=50),
+            )
+            st.plotly_chart(fig_hm, use_container_width=True)
+
+        with h_col2:
+            st.markdown("#### 🗓️ Curva Temporal: Comparativa por Vencimiento (DTE)")
+            st.dataframe(pd.DataFrame(pred_out["dte_comparison"]), use_container_width=True, height=205)
+
+            st.markdown("#### 🏅 Top 5 Pares Óptimos (Strike + Vencimiento)")
+            df_top5 = pd.DataFrame([{
+                "Strike": f"${r['strike']:.1f} ({r['moneyness']})",
+                "Venc.": f"{r['expiration']} ({r['dte']}d)",
+                "Prima": f"${r['exec_price']:.2f}",
+                "Fair Real": f"${r['fair_value_real']:.2f}",
+                "Prob. Win": f"{r['prob_profit_real_pct']:.1f}%",
+                "EV ($)": f"${r['ev_usd']:+.0f}",
+                "Delta": r["delta"],
+                "OI": r["openInterest"],
+                "Score": r["score"],
+            } for r in pred_out["top_5"]])
+            st.dataframe(df_top5, use_container_width=True, height=205)
 
 # ========================= TAB 0: ENJAMBRE IA PREDICTOR (NAJARIAN) ===========
 with tab0:
@@ -564,3 +705,58 @@ with tab4:
             logs = [json.loads(line) for line in f if line.strip()]
         if logs:
             st.dataframe(pd.DataFrame(logs).tail(10), use_container_width=True)
+
+# ========================= TAB GOV: LEY 31814 PERÚ & AWS GREENLIGHT ==========
+with tab_gov:
+    st.markdown("### ⚖️ Gobernanza y Cumplimiento Normativo EFITEC — Ley 31814 (Perú) & Patrón AWS Greenlight")
+    st.caption(
+        "El sector Economía y Finanzas (SABs) es sector priorizado de alto riesgo bajo el Reglamento de la Ley 31814 en Perú "
+        "(exigible desde setiembre de 2026). Este POC nace con cumplimiento regulatorio por diseño."
+    )
+
+    gov_rows = [
+        {
+            "Obligación Legal / Técnica": "1. Transparencia y Propósito (Ley 31814)",
+            "Requisito en Finanzas / SAB": "Informar para qué sirve el sistema de IA y qué decisiones automatizadas apoya.",
+            "Implementación en este POC": "Banner permanente + explicación auditable variable por variable (IV, HV, Delta, Theta, Expected Move 1-SD).",
+            "Estado": "✅ CUMPLIDO",
+        },
+        {
+            "Obligación Legal / Técnica": "2. Etiquetado Visible de IA (Ley 31814)",
+            "Requisito en Finanzas / SAB": "Señalar de forma visible cuando una recomendación o dictamen fue generado con IA.",
+            "Implementación en este POC": "Sello visible en encabezado y etiqueta de motor (`determinista-najarian` vs `gemini-flash-live`) en cada ticket.",
+            "Estado": "✅ CUMPLIDO",
+        },
+        {
+            "Obligación Legal / Técnica": "3. Supervisión Humana & Kill-Switch (Alto Riesgo)",
+            "Requisito en Finanzas / SAB": "Capacidad humana de detener o corregir decisiones + trazabilidad de datos y algoritmo.",
+            "Implementación en este POC": "Ejecución 100% Human-in-the-Loop (el operador SAB aprueba el ticket) + registro JSONL inmutable de las 10 sinapsis.",
+            "Estado": "✅ CUMPLIDO",
+        },
+        {
+            "Obligación Legal / Técnica": "4. Reglas Externas al Agente (Patrón AWS Greenlight)",
+            "Requisito en Finanzas / SAB": "El agente LLM no puede ver, alterar ni saltarse los límites de riesgo del negocio.",
+            "Implementación en este POC": "Compliance Officer en Python determinista fuera del LLM: bloquea compras >5% cuenta, >35% BPR o liquidez pobre.",
+            "Estado": "✅ CUMPLIDO",
+        },
+        {
+            "Obligación Legal / Técnica": "5. Ciberseguridad de Agentes (Cero Skills Maliciosas)",
+            "Requisito en Finanzas / SAB": "Sin ejecución de código externo no auditado ni exposición de credenciales en Git.",
+            "Implementación en este POC": "Cero dependencias de skills de terceros, motor BSM/Monte Carlo 100% local auditable y `.env` protegido.",
+            "Estado": "✅ CUMPLIDO",
+        },
+    ]
+    st.table(pd.DataFrame(gov_rows))
+
+    st.markdown("#### 📋 Preguntas Clave de Descubrimiento para la Reunión del Jueves 10 de Diciembre")
+    q1, q2 = st.columns(2)
+    with q1:
+        st.info(
+            "**1. Perfil Operativo:** ¿La mesa de la SAB / sus clientes principalmente **compran** opciones (Calls/Puts direccionales o seguros) o **venden** prima (Short Puts, Covered Calls, Credit Spreads)?\n\n"
+            "**2. Estrategias Prioritarias:** ¿Cuáles de las 10 estrategias de Najarian (Verticals, Collars tipo Mark Cuban, Iron Condors, Calendars) quieren automatizar primero?"
+        )
+    with q2:
+        st.info(
+            "**3. Feed de Datos en Producción:** Hoy el POC corre gratis con `yfinance` (retraso 15 min). Para ejecución en tiempo real (OPRA Nivel 2 / HeatSeeker intradía), ¿prefieren conectar **Interactive Brokers API**, **Polygon.io ($29–$199/mes)** o su **Bloomberg (`blpapi`)**?\n\n"
+            "**4. Despliegue:** ¿Piloto *Shadow Audit* de 30 días en modo solo-recomendación (Ley 31814 compliant) antes de conectar órdenes?"
+        )
