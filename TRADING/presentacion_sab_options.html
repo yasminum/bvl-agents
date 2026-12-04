@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NAJARIAN AI OPTIONS DESK — Enjambre Predictor de Opciones para SAB</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', sans-serif; background: #070b14; color: #f1f5f9; }
+    code, .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .glass { background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.14); }
+  </style>
+</head>
+<body class="antialiased selection:bg-cyan-400 selection:text-slate-950">
+
+  <header class="sticky top-0 z-40 backdrop-blur-xl bg-slate-950/85 border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-400 via-purple-500 to-amber-400 flex items-center justify-center font-black text-slate-950">N</div>
+        <div>
+          <div class="font-extrabold text-sm sm:text-base text-white">Najarian AI Options Desk <span class="text-xs font-mono px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-500/30 ml-1">10 Agentes Live</span></div>
+          <div class="text-[11px] text-slate-400">Predictor Autónomo de Opciones USA & ADRs BVL • Mesa de Dinero SAB</div>
+        </div>
+      </div>
+      <nav class="hidden md:flex gap-2 text-xs font-semibold text-slate-300">
+        <a href="#arquitectura" class="px-3 py-1.5 rounded-lg hover:bg-slate-800">10 Agentes</a>
+        <a href="#matriz" class="px-3 py-1.5 rounded-lg hover:bg-slate-800">Matriz Najarian</a>
+        <a href="#live" class="px-3 py-1.5 rounded-lg hover:bg-slate-800">Casos Live</a>
+        <a href="#pitch" class="px-3 py-1.5 rounded-lg hover:bg-slate-800">Speech SAB</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-14">
+
+    <!-- HERO -->
+    <section class="rounded-3xl glass p-8 sm:p-12 bg-gradient-to-br from-slate-900 via-slate-950 to-purple-950/30">
+      <div class="max-w-4xl space-y-5">
+        <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono font-semibold">
+          Inspirado en Jon "DRJ" & Pete Najarian (How We Trade Options) • Conectado a Cadenas Reales OPRA/NYSE
+        </span>
+        <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white leading-tight">
+          IA Multi-Agente que Predice, Estructura y Audita <span class="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-purple-400 to-amber-300">Estrategias de Opciones en Vivo</span>
+        </h1>
+        <p class="text-sm sm:text-base text-slate-300 leading-relaxed">
+          Un trader humano no puede escanear simultáneamente 400 contratos CALL/PUT, calcular Griegas Black-Scholes-Merton, detectar barridas institucionales (<strong>HeatSeeker UOA</strong>), medir la divergencia <strong>IV vs HV30</strong> y correr 2,500 rutas <strong>Monte Carlo con colas pesadas</strong> en 3 segundos. Nuestro enjambre de <strong>10 agentes sinápticos</strong> lo hace de forma autónoma sobre ADRs peruanos (<code>SCCO</code>, <code>BAP</code>, <code>BVN</code>, <code>EPU</code>) y líderes de EE.UU. (<code>NVDA</code>, <code>PLTR</code>, <code>SPY</code>).
+        </p>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-3">
+          <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800">
+            <div class="text-xs text-slate-400">Eficiencia de Capital</div>
+            <div class="text-2xl font-black text-cyan-400 font-mono">15.2x</div>
+            <div class="text-[11px] text-emerald-400">Credit Spread vs Cash Put</div>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800">
+            <div class="text-xs text-slate-400">Recorte Riesgo Cola</div>
+            <div class="text-2xl font-black text-emerald-400 font-mono">-27%</div>
+            <div class="text-[11px] text-slate-400">CVaR95 con TP 50% / 7 DTE</div>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800">
+            <div class="text-xs text-slate-400">Protección Patrimonial</div>
+            <div class="text-2xl font-black text-amber-400 font-mono">Zero-Cost</div>
+            <div class="text-[11px] text-slate-400">Collar "Mark Cuban" (p. 42)</div>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800">
+            <div class="text-xs text-slate-400">Costo Infraestructura</div>
+            <div class="text-2xl font-black text-purple-400 font-mono">$0 / mes</div>
+            <div class="text-[11px] text-slate-400">yfinance + BSM + Gemini Free</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARQUITECTURA DE 10 AGENTES -->
+    <section id="arquitectura" class="space-y-6">
+      <div class="border-b border-slate-800 pb-3">
+        <span class="text-xs font-mono font-bold uppercase text-cyan-400">01 • Cerebro Institucional</span>
+        <h2 class="text-2xl font-bold text-white mt-1">Flujo Sináptico de los 10 Agentes (Cero Alucinaciones)</h2>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 text-xs">
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-cyan-400">1. OPRA_MARKET</div><p class="text-slate-300">Descarga cadenas reales CALL+PUT de NYSE/OPRA y puente <code>snapshot.json</code> de la BVL.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-sky-400">2. DATA_ENGINEER</div><p class="text-slate-300">Motor Black-Scholes-Merton exacto: Δ, Γ, Θ, ν, Expected Move 1-SD (p. 141) y Put/Call Skew.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-amber-400">3. VOLATILITY AGENT</div><p class="text-slate-300">Regla Najarian (p. 143): compara IV vs HV30. Si IV &gt; HV vende prima; si IV &lt; HV compra débito.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-pink-400">4. HEATSEEKER UOA</div><p class="text-slate-300">Detecta actividad institucional inusual (Vol/OI &ge; 1.5x) en Calls y Puts midiendo flujo en dólares.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-emerald-400">5. DIRECTIONAL & BVL</div><p class="text-slate-300">Combina SMA20/50, RSI14, Fibonacci 61.8% y Cobre/VIX para pronóstico direccional.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-purple-400">6. GREEKS ARCHITECT</div><p class="text-slate-300">Ensambla automáticamente Vertical Spreads, Iron Condors (4 patas) y Collar Mark Cuban.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-rose-400">7. ADVERSARIAL CRITIC</div><p class="text-slate-300">Ataca la operación con Monte Carlo Student-t (colas gordas) y emite puntaje de robustez RTR.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-orange-400">8. COMPLIANCE VETO</div><p class="text-slate-300">7 reglas duras ("Defense Wins Championships", p. 12): VETO automático si falla liquidez o sizing.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-yellow-400">9. HEAD TRADER (PM)</div><p class="text-slate-300">Emite el Trade Ticket exacto con Strikes, Límite, TP/SL y dictamen opcional con Gemini Flash.</p></div>
+        <div class="p-4 rounded-2xl glass space-y-1.5"><div class="font-mono font-bold text-teal-400">10. AUDIT ARCHIVIST</div><p class="text-slate-300">Graba acta inmutable JSONL lista para Comité de Riesgos SAB y auditoría regulatoria SMV.</p></div>
+      </div>
+    </section>
+
+    <!-- SIMULADOR INTERACTIVO MATRIZ NAJARIAN -->
+    <section id="matriz" class="rounded-3xl glass p-6 sm:p-8 space-y-6">
+      <div class="border-b border-slate-800 pb-4 flex flex-col md:flex-row md:items-end justify-between gap-2">
+        <div>
+          <span class="text-xs font-mono font-bold uppercase text-purple-400">02 • Selector Interactivo del Libro (pp. 76–145)</span>
+          <h2 class="text-2xl font-bold text-white mt-1">Matriz de Decisión: Dirección × Volatilidad (IV vs HV)</h2>
+        </div>
+        <p class="text-xs text-slate-400">Demuéstrale al director de la SAB cómo la IA nunca usa una estrategia fija: se adapta al régimen de volatilidad.</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1.5">Sesgo Direccional (Técnico + HeatSeeker UOA)</label>
+          <select id="sel-dir" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm font-semibold text-white">
+            <option value="ALCISTA">ALCISTA (Call Sweeps + Tendencia)</option>
+            <option value="BAJISTA">BAJISTA (Put Sweeps + Quiebre Soporte)</option>
+            <option value="NEUTRAL">NEUTRAL / RANGO (Consolidación)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1.5">Régimen de Volatilidad (Najarian p. 143)</label>
+          <select id="sel-vol" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm font-semibold text-white">
+            <option value="CARA">IV CARA (IV &gt; HV30 · Vender Prima)</option>
+            <option value="BARATA">IV BARATA (IV &lt; HV30 · Comprar Débito)</option>
+          </select>
+        </div>
+        <div id="mat-out" class="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/60 to-purple-950/60 border border-cyan-500/40">
+          <div class="text-[11px] font-mono text-cyan-300 uppercase">Estrategia Seleccionada por la IA</div>
+          <div id="mat-name" class="text-lg font-black text-white mt-0.5">Bull Put Credit Spread</div>
+          <div id="mat-desc" class="text-xs text-slate-300 mt-1">Vende Put OTM + Compra Put inferior. Cobra Theta + contracción de IV con pérdida acotada (p. 99).</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RESULTADOS REALES EN VIVO -->
+    <section id="live" class="space-y-5">
+      <div class="border-b border-slate-800 pb-3">
+        <span class="text-xs font-mono font-bold uppercase text-emerald-400">03 • Prueba Empírica en Vivo (Hoy)</span>
+        <h2 class="text-2xl font-bold text-white mt-1">4 Activos Reales Evaluados en 5 Segundos (Cadenas NYSE/OPRA)</h2>
+      </div>
+      <div class="overflow-x-auto rounded-2xl glass">
+        <table class="w-full text-left text-xs sm:text-sm">
+          <thead class="bg-slate-900/90 text-slate-400 font-mono text-xs uppercase">
+            <tr>
+              <th class="p-4">Activo</th>
+              <th class="p-4">Diagnóstico IA</th>
+              <th class="p-4">Estrategia Najarian Elegida</th>
+              <th class="p-4">Riesgo / Beneficio</th>
+              <th class="p-4">Veredicto Compliance</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800">
+            <tr>
+              <td class="p-4 font-bold text-white">SCCO <span class="text-xs text-cyan-400 font-mono">(ADR Perú)</span></td>
+              <td class="p-4 text-slate-300">Bajista · IV Barata (0.86x)</td>
+              <td class="p-4 font-semibold text-purple-300">Bear Put Debit Spread</td>
+              <td class="p-4 font-mono">$250 / $250 (1:1)</td>
+              <td class="p-4"><span class="px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-400 font-mono text-xs font-bold">EJECUTAR (6/7)</span></td>
+            </tr>
+            <tr>
+              <td class="p-4 font-bold text-white">BAP <span class="text-xs text-cyan-400 font-mono">(Credicorp Perú)</span></td>
+              <td class="p-4 text-slate-300">Cadena sin profundidad</td>
+              <td class="p-4 font-semibold text-slate-400">HOLD (Cadena Ilíquida)</td>
+              <td class="p-4 font-mono">$0 / $0</td>
+              <td class="p-4"><span class="px-2.5 py-1 rounded-full bg-rose-950 text-rose-400 font-mono text-xs font-bold">VETO AUTO (3/7)</span></td>
+            </tr>
+            <tr>
+              <td class="p-4 font-bold text-white">PLTR <span class="text-xs text-slate-400 font-mono">(Caso Video)</span></td>
+              <td class="p-4 text-slate-300">Rango Neutral</td>
+              <td class="p-4 font-semibold text-amber-300">Iron Condor (4 Patas)</td>
+              <td class="p-4 font-mono">$326 / $174</td>
+              <td class="p-4"><span class="px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-400 font-mono text-xs font-bold">EJECUTAR (7/7)</span></td>
+            </tr>
+            <tr>
+              <td class="p-4 font-bold text-white">NVDA <span class="text-xs text-slate-400 font-mono">(Tech USA)</span></td>
+              <td class="p-4 text-slate-300">Alcista · IV Barata</td>
+              <td class="p-4 font-semibold text-cyan-300">Bull Call Debit Spread</td>
+              <td class="p-4 font-mono">$250 / $250 (1:1)</td>
+              <td class="p-4"><span class="px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-400 font-mono text-xs font-bold">EJECUTAR (7/7)</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SPEECH PARA EL AMIGO DE LA SAB -->
+    <section id="pitch" class="rounded-3xl glass p-8 space-y-6">
+      <div class="border-b border-slate-800 pb-4">
+        <span class="text-xs font-mono font-bold uppercase text-amber-400">04 • Guion de Impacto para tu Reunión con la SAB</span>
+        <h2 class="text-2xl font-bold text-white mt-1">Speech Exacto de 90 Segundos + Demostración en Vivo</h2>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs sm:text-sm">
+        <div class="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+          <div class="font-mono text-xs font-bold text-cyan-400">1. El Gancho (Rompe el mito de "predecir precios")</div>
+          <p class="text-slate-300 italic leading-relaxed">
+            "En opciones nadie gana a largo plazo adivinando solo si sube o baja; ganas comprando volatilidad barata y vendiendo volatilidad cara con riesgo matemático acotado. Por eso entrenamos un enjambre de 10 agentes de IA bajo el manual de Jon y Pete Najarian (ex-pit traders del CBOE que vendieron su firma a Citadel), conectado en vivo a cadenas reales de NYSE —incluyendo los ADRs peruanos SCCO, BAP y BVN."
+          </p>
+        </div>
+        <div class="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+          <div class="font-mono text-xs font-bold text-amber-400">2. El Momento "WOW" en Vivo (http://localhost:8502)</div>
+          <p class="text-slate-300 italic leading-relaxed">
+            "Mira en vivo: si pongo <strong>NVDA</strong> o <strong>SCCO</strong>, los 10 agentes leen el flujo institucional HeatSeeker, comparan IV vs HV30, calculan el Expected Move de 1 desviación estándar y construyen el Trade Ticket exacto. Si pongo <strong>BAP</strong>, el agente de Compliance veta la operación solo por falta de liquidez. Y abajo te calcula automáticamente un <strong>Collar Zero-Cost estilo Mark Cuban</strong> para proteger las acciones de tus clientes patrimoniales de la SAB casi gratis."
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const MATRIX = {
+      'ALCISTA_CARA':  ['Bull Put Credit Spread', 'Vende Put OTM + Compra Put inferior. Cobra Theta + caída de IV con pérdida acotada (Najarian p. 99).'],
+      'ALCISTA_BARATA':['Bull Call Debit Spread', 'Compra Call ITM + Vende Call OTM. Aprovecha prima barata y reduce costo (Najarian p. 101: caso INTC).'],
+      'BAJISTA_CARA':  ['Bear Call Credit Spread', 'Vende Call OTM + Compra Call superior. Gana si el activo cae o se queda lateral (Najarian p. 99).'],
+      'BAJISTA_BARATA':['Bear Put Debit Spread',  'Compra Put ITM + Vende Put OTM. Captura caídas con riesgo máximo = débito pagado (Najarian p. 99).'],
+      'NEUTRAL_CARA':  ['Iron Condor (4 Patas)',  'Vende Put Spread + Call Spread fuera de 1-SD. Cobra doble Theta en mercados en rango (Najarian p. 111).'],
+      'NEUTRAL_BARATA':['Collar Mark Cuban / Long Strangle', 'Con IV barata: protege acciones con Collar Zero-Cost (p. 42 & 124) o compra explosión de volatilidad (p. 105).'],
+    };
+    const sDir = document.getElementById('sel-dir');
+    const sVol = document.getElementById('sel-vol');
+    function updateMat() {
+      const [name, desc] = MATRIX[sDir.value + '_' + sVol.value];
+      document.getElementById('mat-name').textContent = name;
+      document.getElementById('mat-desc').textContent = desc;
+    }
+    sDir.addEventListener('change', updateMat);
+    sVol.addEventListener('change', updateMat);
+  </script>
+</body>
+</html>

@@ -17,6 +17,8 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
+from pyvis.network import Network
 
 BASE_TRADING = os.path.dirname(os.path.abspath(__file__))
 if BASE_TRADING not in sys.path:
@@ -26,6 +28,9 @@ from bsm_engine import spread_payoff_curve, monte_carlo_bull_put
 from options_data import UNIVERSE_OPTIONS, fetch_puts_chain, RISK_FREE_RATE
 from spread_scanner import scan_bull_put_spreads
 from paper_options_broker import SmallAccountOptionsBroker, TRADES_LOG
+from options_swarm import (
+    OPTIONS_AGENTS, AGENT_LABELS, AGENT_COLORS, run_options_swarm
+)
 
 st.set_page_config(
     page_title="BVL / USA Options Quant POC — Bull Put Credit Spreads",
@@ -76,7 +81,101 @@ with st.sidebar:
     sl_mult = st.slider("Stop Loss (Múltiplo del Crédito)", min_value=1.0, max_value=3.5, value=2.0, step=0.5)
     close_dte = st.slider("Cierre Obligatorio (DTE)", min_value=1, max_value=21, value=7, step=1)
 
+    st.markdown("### Motor de Inteligencia Artificial")
+    use_gemini_live = st.toggle("Activar Gemini Flash Live (Dictamen SAB)", value=False,
+                                help="Apagado = Determinista instantáneo S/ 0.00. Encendido = Dictamen ejecutivo con Gemini Flash.")
+
     scan_btn = st.button("Escanear Cadena Live", type="primary", use_container_width=True)
+
+
+GRAPH_PHOTON_INJECT = """
+<style>
+  body { margin: 0 !important; background: #0b0f19 !important; overflow: hidden; }
+  #mynetwork { border: 1px solid #1f2937 !important; border-radius: 12px; background: #0b0f19 !important; }
+  .card { border: none !important; background: transparent !important; }
+</style>
+<script>
+window.addEventListener('load', function() {
+  function bootPhotons() {
+    var net = (typeof network !== 'undefined') ? network : window.network;
+    if (!net || !net.body || !net.body.data) { setTimeout(bootPhotons, 80); return; }
+    setTimeout(function() { try { net.fit({ animation: { duration: 500 } }); } catch(e){} }, 180);
+    var edges = net.body.data.edges.get();
+    if (!edges || !edges.length) return;
+    var pts = [];
+    for (var i = 0; i < 42; i++) {
+      var e = edges[Math.floor(Math.random() * edges.length)];
+      pts.push({
+        from: e.from, to: e.to, p: Math.random(),
+        v: 0.009 + Math.random() * 0.012,
+        c: (typeof e.color === 'object' && e.color) ? (e.color.color || '#38bdf8') : (e.color || '#38bdf8'),
+        r: 2.8 + Math.random() * 1.8
+      });
+    }
+    net.on('afterDrawing', function(ctx) {
+      var pos = net.getPositions();
+      if (!pos) return;
+      for (var i = 0; i < pts.length; i++) {
+        var q = pts[i], a = pos[q.from], b = pos[q.to];
+        if (!a || !b) continue;
+        q.p += q.v;
+        if (q.p >= 1.0) {
+          q.p = 0;
+          var ne = edges[Math.floor(Math.random() * edges.length)];
+          q.from = ne.from; q.to = ne.to;
+          q.c = (typeof ne.color === 'object' && ne.color) ? (ne.color.color || '#38bdf8') : (ne.color || '#38bdf8');
+        }
+        var x = a.x + (b.x - a.x) * q.p, y = a.y + (b.y - a.y) * q.p;
+        ctx.save(); ctx.beginPath(); ctx.arc(x, y, q.r, 0, Math.PI * 2);
+        ctx.fillStyle = q.c; ctx.shadowColor = q.c; ctx.shadowBlur = 14; ctx.fill(); ctx.restore();
+      }
+    });
+    (function loop() { net.redraw(); requestAnimationFrame(loop); })();
+  }
+  setTimeout(bootPhotons, 120);
+});
+</script>
+"""
+
+
+def render_options_swarm_graph(events, height=460):
+    net = Network(height=f"{height}px", width="100%", bgcolor="#0b0f19",
+                  font_color="#e6edf3", directed=True, cdn_resources="remote")
+    sizes = {
+        "OPRA_MARKET": 20, "DATA_ENGINEER": 26, "VOLATILITY_AGENT": 22,
+        "UOA_HEATSEEKER": 22, "DIRECTIONAL_TECH": 22, "GREEKS_ARCHITECT": 28,
+        "ADVERSARIAL_CRITIC": 25, "COMPLIANCE_VETO": 25, "HEAD_TRADER": 30,
+        "AUDIT_ARCHIVIST": 18,
+    }
+    for ag in OPTIONS_AGENTS:
+        net.add_node(
+            ag, label=AGENT_LABELS[ag], shape="dot",
+            color=AGENT_COLORS[ag], size=sizes.get(ag, 22),
+            borderWidth=2.0,
+            font={"size": 12, "color": "#f1f5f9", "face": "Segoe UI, sans-serif"},
+        )
+    for ev in events:
+        net.add_edge(
+            ev["from"], ev["to"], label=ev.get("label", ""),
+            color=ev.get("color", "#38bdf8"),
+            arrows={"to": {"enabled": True, "scaleFactor": 1.15}},
+            width=3.0 if ev["kind"] in ("gate", "decision", "proposal", "rtr") else 2.2,
+            font={"size": 10, "color": "#f8fafc", "strokeWidth": 2, "strokeColor": "#0b0f19"},
+        )
+    opts = {
+        "autoResize": True,
+        "physics": {
+            "enabled": True, "solver": "forceAtlas2Based",
+            "forceAtlas2Based": {"gravitationalConstant": -70, "centralGravity": 0.01,
+                                 "springLength": 145, "springConstant": 0.08, "damping": 0.55},
+            "stabilization": {"enabled": True, "iterations": 200, "fit": True},
+        },
+        "interaction": {"hover": True, "dragNodes": True, "zoomView": True},
+        "edges": {"smooth": {"enabled": True, "type": "continuous"}},
+    }
+    net.set_options(json.dumps(opts))
+    html = net.generate_html(notebook=False).replace("</body>", GRAPH_PHOTON_INJECT + "\n</body>")
+    components.html(html, height=height + 12, scrolling=False)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -88,7 +187,7 @@ def _cached_fetch(sym: str):
 if scan_btn:
     _cached_fetch.clear()
 
-with st.spinner(f"Descargando cadena real de opciones PUT y contexto técnico para {symbol}..."):
+with st.spinner(f"Descargando cadena real completa (CALLs + PUTs) y contexto técnico para {symbol}..."):
     try:
         bundle = _cached_fetch(symbol)
     except Exception as exc:
@@ -96,6 +195,13 @@ with st.spinner(f"Descargando cadena real de opciones PUT y contexto técnico pa
         st.stop()
 
 ctx = bundle["context"]
+swarm_res = run_options_swarm(
+    bundle,
+    account_size=float(account_size),
+    max_risk_pct=float(max_risk_pct),
+    target_width=float(target_width),
+    use_gemini_live=bool(use_gemini_live),
+)
 spreads = scan_bull_put_spreads(
     bundle,
     account_size=float(account_size),
@@ -110,19 +216,21 @@ spreads = scan_bull_put_spreads(
 )
 
 # ------------------------- HEADER KPIs ---------------------------------------
+em = ctx.get("expected_move_1sd", {})
 st.markdown(f"## {symbol} · {ctx['nombre']}")
 k1, k2, k3, k4, k5, k6 = st.columns(6)
 k1.metric("Precio Spot", f"${ctx['spot']:.2f}", f"RSI14: {ctx['rsi14']}")
 k2.metric("IV ATM / HV30", f"{ctx['atm_iv_pct']:.1f}%", f"HV30: {ctx['hv30']*100:.1f}%")
-k3.metric("Prima Vol. (IV/HV)", f"{ctx['vrp_ratio']:.2f}x", "Favorable >1.05x" if ctx["vrp_ratio"] >= 1.05 else "Vol. barata")
-k4.metric("IV Rank Proxy", f"{ctx['iv_rank_proxy']:.0f}%", "Óptimo >=50%" if ctx["iv_rank_proxy"] >= 50 else "Moderado")
-k5.metric("Soporte Clave", f"${ctx['key_support']:.2f}", f"Fibo 61.8%: ${ctx['fibo_618']:.2f}")
-k6.metric("Spreads Evaluados", f"{len(spreads)}", f"Aprobados: {sum(1 for s in spreads if s['aprobado'])}")
+k3.metric("Prima Vol. (IV/HV)", f"{ctx['vrp_ratio']:.2f}x", "Vender Vol >1.05" if ctx["vrp_ratio"] >= 1.05 else "Comprar Vol <0.95")
+k4.metric("Expected Move 1-SD", f"±${em.get('move_usd', 0):.2f}", f"[${em.get('lower_1sd', 0):.1f} – ${em.get('upper_1sd', 0):.1f}]")
+k5.metric("Put/Call Vol Ratio", f"{ctx.get('pc_vol_ratio', 1.0):.2f}x", f"UOA: {len(bundle.get('uoa_alerts', []))} alertas")
+k6.metric("Estrategia IA Najarian", swarm_res["ticket"]["strategy_name"].split(" (")[0], f"Conf: {swarm_res['ticket']['confidence']}/100")
 
-tab1, tab2, tab3, tab4 = st.tabs([
-    "Escáner Live & CSP vs Spread",
+tab0, tab1, tab2, tab3, tab4 = st.tabs([
+    "🧠 Enjambre IA Predictor (10 Agentes · Najarian)",
+    "Escáner Bull Put & CSP vs Spread",
     "Auditoría Adversarial & Monte Carlo",
-    "Puente BVL Swarm + Najarian UOA",
+    "Puente BVL + HeatSeeker UOA",
     "Paper Broker (Cuenta Pequeña)",
 ])
 
@@ -131,6 +239,74 @@ broker = SmallAccountOptionsBroker(
     max_risk_per_trade_pct=float(max_risk_pct),
     max_portfolio_bpr_pct=float(max_bpr_pct),
 )
+
+# ========================= TAB 0: ENJAMBRE IA PREDICTOR (NAJARIAN) ===========
+with tab0:
+    tk_sw = swarm_res["ticket"]
+    ags = swarm_res["agents"]
+    arch = ags["architect"]
+
+    badge_sw = (
+        "<span class='badge-ok'>APROBADO PARA EJECUCIÓN</span>" if tk_sw["compliance_ok"]
+        else "<span class='badge-veto'>VETO DE COMPLIANCE (HOLD)</span>"
+    )
+    st.markdown(
+        f"### Comité Autónomo de Opciones (Metodología Jon & Pete Najarian) &nbsp; {badge_sw}",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "10 agentes sinápticos deliberan en vivo sobre cadenas reales CALL+PUT de NYSE/OPRA (yfinance). "
+        "Selecciona automáticamente Credit Spreads (IV cara), Debit Spreads (IV barata), Iron Condors (rango) o Collar Mark Cuban (cobertura patrimonial SAB)."
+    )
+
+    col_g, col_t = st.columns([1.35, 1.0])
+    with col_g:
+        render_options_swarm_graph(swarm_res["events"], height=460)
+
+    with col_t:
+        st.markdown(f"#### 🎫 Trade Ticket Institucional — `{tk_sw['strategy_name']}`")
+        t1, t2, t3 = st.columns(3)
+        t1.metric("Acción Final", tk_sw["final_action"], f"Confianza {tk_sw['confidence']}/100")
+        t2.metric("Riesgo / Beneficio", f"${tk_sw['max_loss_usd']:.0f} / ${tk_sw['max_profit_usd']:.0f}", f"R:R {tk_sw['rr_ratio']}:1")
+        t3.metric("RTR Adversarial", f"{tk_sw['rtr_score']}/100", f"Gates {tk_sw['gates_passed']}/7")
+
+        st.markdown(f"**Vencimiento:** `{tk_sw['expiration']}` ({tk_sw['dte']} DTE) · **Precio Entrada ({tk_sw['strategy_type']}):** `${tk_sw['entry_price']:.2f}` · **Breakeven:** `{tk_sw['breakevens']}`")
+        st.dataframe(pd.DataFrame(tk_sw["legs"]), use_container_width=True, height=130)
+        st.success(f"**Plan de Salida Obligatorio:** {tk_sw['exit_plan']}")
+        st.caption(f"📚 **Referencia del libro (*How We Trade Options*):** {tk_sw['book_ref']}")
+
+        if swarm_res.get("gemini_narrative"):
+            st.info(swarm_res["gemini_narrative"])
+
+    st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+
+    # Debate estructurado de los agentes especialistas
+    st.markdown("#### 🗣️ Deliberación de los Agentes Especialistas")
+    d1, d2, d3, d4 = st.columns(4)
+    with d1:
+        st.markdown(f"**1. Volatility Agent (`{ags['volatility']['decision']}`)**")
+        st.caption(ags["volatility"]["rationale"])
+    with d2:
+        st.markdown(f"**2. HeatSeeker UOA (`{ags['uoa']['bias']}`)**")
+        st.caption(ags["uoa"]["rationale"])
+    with d3:
+        st.markdown(f"**3. Directional & BVL (`{ags['directional']['bias']}`)**")
+        st.caption(ags["directional"]["rationale"])
+    with d4:
+        st.markdown(f"**4. Adversarial Critic (`RTR {ags['critic']['rtr_score']}/100`)**")
+        for atk in ags["critic"]["attacks"]:
+            st.caption(f"• {atk}")
+
+    # Bonus SAB Patrimonial: Mark Cuban Zero-Cost Collar (Najarian p. 42 & p. 124)
+    collar = arch.get("collar_cuban")
+    if collar:
+        st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+        st.markdown(f"#### 🛡️ Producto Patrimonial para Clientes SAB: Collar 'Mark Cuban' ({collar['etiqueta']} · Najarian p. 42 & 124)")
+        cc1, cc2, cc3, cc4 = st.columns(4)
+        cc1.metric("Compra Put Protector (Piso)", f"Strike ${collar['put_strike']:.1f}", f"Piso {collar['downside_floor_pct']:+.1f}% (${collar['put_mid']:.2f})")
+        cc2.metric("Venta Call Financiador (Techo)", f"Strike ${collar['call_strike']:.1f}", f"Techo {collar['upside_cap_pct']:+.1f}% (${collar['call_mid']:.2f})")
+        cc3.metric("Costo Neto por 100 Acciones", f"${collar['net_cost_100sh_usd']:+.2f}", "Crédito si es negativo")
+        cc4.metric("Vencimiento Cobertura", f"{collar['expiration']}", f"{collar['dte']} DTE")
 
 # ========================= TAB 1: ESCÁNER LIVE ===============================
 with tab1:

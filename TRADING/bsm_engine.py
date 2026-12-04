@@ -61,6 +61,59 @@ def bsm_put(S: float, K: float, T: float, r: float, sigma: float) -> Dict[str, f
     }
 
 
+def bsm_call(S: float, K: float, T: float, r: float, sigma: float) -> Dict[str, float]:
+    """
+    Precio teórico y Griegas exactas de una opción Call Europea.
+    """
+    T = max(T, 1e-6)
+    sigma = max(sigma, 1e-4)
+    sqrt_T = math.sqrt(T)
+    d1 = (math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqrt_T)
+    d2 = d1 - sigma * sqrt_T
+
+    nd1 = norm_cdf(d1)
+    nd2 = norm_cdf(d2)
+    pdf_d1 = norm_pdf(d1)
+    disc = math.exp(-r * T)
+
+    price = S * nd1 - K * disc * nd2
+    delta = nd1  # positivo [0, 1]
+    gamma = pdf_d1 / (S * sigma * sqrt_T)
+    theta_annual = -(S * pdf_d1 * sigma) / (2.0 * sqrt_T) - r * K * disc * nd2
+    theta_daily = theta_annual / 365.0
+    vega = (S * pdf_d1 * sqrt_T) / 100.0
+
+    prob_itm = nd2
+    prob_otm = 1.0 - prob_itm
+    prob_touch = min(1.0, 2.0 * prob_itm)
+
+    return {
+        "price": round(max(0.0, price), 4),
+        "delta": round(delta, 4),
+        "gamma": round(gamma, 5),
+        "theta": round(theta_daily, 4),
+        "vega": round(vega, 4),
+        "prob_itm": round(prob_itm, 4),
+        "prob_otm": round(prob_otm, 4),
+        "prob_touch": round(prob_touch, 4),
+    }
+
+
+def expected_move_1sd(S: float, iv: float, dte: int) -> Dict[str, float]:
+    """
+    Rango de 1 Desviación Estándar implícita por el mercado (Najarian, p. 141-142):
+    68% de probabilidad estadística de cierre dentro de [S - EM, S + EM].
+    """
+    T = max(1, dte) / 365.0
+    em = S * max(0.05, iv) * math.sqrt(T)
+    return {
+        "move_usd": round(em, 2),
+        "move_pct": round(em / S * 100.0, 2) if S > 0 else 0.0,
+        "lower_1sd": round(S - em, 2),
+        "upper_1sd": round(S + em, 2),
+    }
+
+
 def spread_payoff_curve(S: float, k_short: float, k_long: float,
                         net_credit: float, T: float, r: float,
                         iv_short: float, iv_long: float,

@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from bsm_engine import bsm_put
+from bsm_engine import bsm_put, bsm_call, expected_move_1sd
 
 RISK_FREE_RATE = 0.043  # Tasa Treasury 3m aproximada
 
@@ -32,8 +32,10 @@ UNIVERSE_OPTIONS = {
     "BVN":  {"nombre": "Buenaventura (ADR Perú)",    "bvl_ticker": "BVN.LM", "grupo": "Perú / BVL ADR"},
     "EPU":  {"nombre": "iShares MSCI Peru ETF",      "bvl_ticker": None, "grupo": "Perú / BVL ETF"},
     "PLTR": {"nombre": "Palantir Tech (Caso Video)", "bvl_ticker": None, "grupo": "USA Benchmark"},
-    "AAL":  {"nombre": "American Airlines (Video)",  "bvl_ticker": None, "grupo": "USA Benchmark"},
+    "NVDA": {"nombre": "NVIDIA Corp (Alta Liquidez)", "bvl_ticker": None, "grupo": "USA Benchmark"},
     "SPY":  {"nombre": "S&P 500 ETF (Liquidez Max)", "bvl_ticker": None, "grupo": "USA Benchmark"},
+    "QQQ":  {"nombre": "Nasdaq 100 ETF",             "bvl_ticker": None, "grupo": "USA Benchmark"},
+    "AAL":  {"nombre": "American Airlines (Video)",  "bvl_ticker": None, "grupo": "USA Benchmark"},
     "AAPL": {"nombre": "Apple Inc.",                 "bvl_ticker": None, "grupo": "USA Benchmark"},
 }
 
@@ -172,10 +174,100 @@ def _select_expirations(expirations: List[str], min_dte: int = 18, max_dte: int 
     return sorted(out, key=lambda x: abs(x["dte"] - 35))[:3]
 
 
+def _enrich_side(df_side: pd.DataFrame, side: str, spot: float, hv30: float,
+                 exp_str: str, dte: int, T: float,
+                 atm_ivs: List[float], uoa_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Enriquece una tabla de CALLs o PUTs con BSM exacto, NBBO/fallback y UOA (Najarian)."""
+    if df_side is None or df_side.empty:
+        return []
+    lo_mult, hi_mult = (0.55, 1.05) if side == "PUT" else (0.95, 1.45)
+    df_f = df_side[(df_side["strike"] >= spot * lo_mult) & (df_side["strike"] <= spot * hi_mult)].copy()
+    if df_f.empty:
+        return []
+
+    rows = []
+    for _, row in df_f.iterrows():
+        strike = float(row["strike"])
+        bid = float(row.get("bid") or 0.0)
+        ask = float(row.get("ask") or 0.0)
+        last = float(row.get("lastPrice") or 0.0)
+        iv_raw = float(row.get("impliedVolatility") or 0.0)
+        vol = int(row.get("volume") or 0) if pd.notna(row.get("volume")) else 0
+        oi = int(row.get("openInterest") or 0) if pd.notna(row.get("openInterest")) else 0
+
+        iv = iv_raw if 0.08 <= iv_raw <= 3.0 else max(hv30 * 1.12, 0.20)
+        bsm = bsm_put(spot, strike, T, RISK_FREE_RATE, iv) if side == "PUT" else bsm_call(spot, strike, T, RISK_FREE_RATE, iv)
+
+        if bid > 0 and ask > 0 and ask >= bid:
+            mid = (bid + ask) / 2.0
+            spread_abs = ask - bid
+            quote_source = "LIVE_NBBO"
+        elif last > 0:
+            mid = last
+            spread_abs = max(0.05, round(last * 0.06, 2))
+            bid = max(0.01, round(mid - spread_abs / 2.0, 2))
+            ask = round(mid + spread_abs / 2.0, 2)
+            quote_source = "LAST_EST"
+        else:
+            mid = bsm["price"]
+            spread_abs = max(0.05, round(mid * 0.08, 2))
+            bid = max(0.01, round(mid - spread_abs / 2.0, 2))
+            ask = round(mid + spread_abs / 2.0, 2)
+            quote_source = "BSM_THEO"
+
+        spread_pct = (spread_abs / mid * 100.0) if mid > 0 else 999.0
+
+        if abs(strike - spot) / spot <= 0.05:
+            atm_ivs.append(iv)
+
+        # Detector UOA HeatSeeker (Najarian: Volumen >= 50 y Vol/OI >= 1.5x)
+        vol_oi_ratio = (vol / oi) if oi >= 15 else (float(vol) / 20.0 if vol >= 200 else 0.0)
+        if vol >= 50 and vol_oi_ratio >= 1.5:
+            uoa_alerts.append({
+                "side": side,
+                "expiration": exp_str,
+                "dte": dte,
+                "strike": strike,
+                "volume": vol,
+                "open_interest": oi,
+                "vol_oi_ratio": round(vol_oi_ratio, 2),
+                "mid": round(mid, 2),
+                "delta": bsm["delta"],
+                "iv_pct": round(iv * 100.0, 1),
+                "premium_flow_usd": round(vol * mid * 100.0, 0),
+                "sesgo": "ALCISTA (Call Sweep)" if side == "CALL" else "BAJISTA / HEDGE (Put Sweep)",
+            })
+
+        rows.append({
+            "side": side,
+            "expiration": exp_str,
+            "dte": dte,
+            "strike": strike,
+            "bid": round(bid, 2),
+            "ask": round(ask, 2),
+            "mid": round(mid, 2),
+            "spread_abs": round(spread_abs, 2),
+            "spread_pct": round(spread_pct, 1),
+            "volume": vol,
+            "openInterest": oi,
+            "iv": round(iv, 4),
+            "iv_pct": round(iv * 100.0, 1),
+            "delta": bsm["delta"],
+            "gamma": bsm["gamma"],
+            "theta": bsm["theta"],
+            "vega": bsm["vega"],
+            "prob_itm": bsm["prob_itm"],
+            "prob_otm": bsm["prob_otm"],
+            "quote_source": quote_source,
+        })
+    return rows
+
+
 def fetch_puts_chain(symbol: str, min_dte: int = 18, max_dte: int = 65) -> Dict[str, Any]:
     """
-    Descarga las cadenas reales de PUTs en ventana 21–55 DTE, enriquece con
-    Griegas exactas de Black-Scholes-Merton, IV Rank estimado y Detector UOA (Najarian).
+    Descarga cadenas reales completas (CALLs y PUTs) en ventana 21–55 DTE,
+    calcula Griegas BSM exactas, Put/Call Skew, Expected Move 1-SD (Najarian p.141)
+    y alertas de Actividad Inusual de Opciones (UOA HeatSeeker).
     """
     ctx = fetch_underlying_context(symbol)
     spot = ctx["spot"]
@@ -190,6 +282,8 @@ def fetch_puts_chain(symbol: str, min_dte: int = 18, max_dte: int = 65) -> Dict[
     chains = []
     uoa_alerts = []
     atm_ivs = []
+    tot_put_vol, tot_call_vol = 0, 0
+    tot_put_oi, tot_call_oi = 0, 0
 
     for exp_info in selected:
         exp_str = exp_info["expiration"]
@@ -198,112 +292,45 @@ def fetch_puts_chain(symbol: str, min_dte: int = 18, max_dte: int = 65) -> Dict[
 
         try:
             opt_chain = tk.option_chain(exp_str)
-            puts = opt_chain.puts.copy()
+            puts_df = opt_chain.puts.copy()
+            calls_df = opt_chain.calls.copy()
         except Exception:
             continue
 
-        if puts.empty:
-            continue
+        enriched_puts = _enrich_side(puts_df, "PUT", spot, hv30, exp_str, dte, T, atm_ivs, uoa_alerts)
+        enriched_calls = _enrich_side(calls_df, "CALL", spot, hv30, exp_str, dte, T, atm_ivs, uoa_alerts)
 
-        # Limpiar y filtrar rango relevante de strikes (55% a 105% del spot)
-        puts = puts[(puts["strike"] >= spot * 0.55) & (puts["strike"] <= spot * 1.05)].copy()
-        if puts.empty:
-            continue
+        tot_put_vol += sum(p["volume"] for p in enriched_puts)
+        tot_call_vol += sum(c["volume"] for c in enriched_calls)
+        tot_put_oi += sum(p["openInterest"] for p in enriched_puts)
+        tot_call_oi += sum(c["openInterest"] for c in enriched_calls)
 
-        enriched_rows = []
-        for _, row in puts.iterrows():
-            strike = float(row["strike"])
-            bid = float(row.get("bid") or 0.0)
-            ask = float(row.get("ask") or 0.0)
-            last = float(row.get("lastPrice") or 0.0)
-            iv_raw = float(row.get("impliedVolatility") or 0.0)
-            vol = int(row.get("volume") or 0) if pd.notna(row.get("volume")) else 0
-            oi = int(row.get("openInterest") or 0) if pd.notna(row.get("openInterest")) else 0
-
-            # Saneamiento de IV (fuera de horario Yahoo a veces reporta IV=0.00001)
-            iv = iv_raw if 0.08 <= iv_raw <= 3.0 else max(hv30 * 1.12, 0.20)
-            bsm = bsm_put(spot, strike, T, RISK_FREE_RATE, iv)
-
-            # Precio Mid robusto (si bid/ask están en 0 fuera de rueda, usar last o BSM)
-            if bid > 0 and ask > 0 and ask >= bid:
-                mid = (bid + ask) / 2.0
-                spread_abs = ask - bid
-                quote_source = "LIVE_NBBO"
-            elif last > 0:
-                mid = last
-                spread_abs = max(0.05, round(last * 0.06, 2))
-                bid = max(0.01, round(mid - spread_abs / 2.0, 2))
-                ask = round(mid + spread_abs / 2.0, 2)
-                quote_source = "LAST_EST"
-            else:
-                mid = bsm["price"]
-                spread_abs = max(0.05, round(mid * 0.08, 2))
-                bid = max(0.01, round(mid - spread_abs / 2.0, 2))
-                ask = round(mid + spread_abs / 2.0, 2)
-                quote_source = "BSM_THEO"
-
-            spread_pct = (spread_abs / mid * 100.0) if mid > 0 else 999.0
-
-            if abs(strike - spot) / spot <= 0.05:
-                atm_ivs.append(iv)
-
-            # Detector UOA (Unusual Options Activity - Najarian: Volumen > 1.5x Open Interest)
-            vol_oi_ratio = (vol / oi) if oi >= 20 else 0.0
-            if vol >= 100 and vol_oi_ratio >= 1.5:
-                uoa_alerts.append({
-                    "expiration": exp_str,
-                    "dte": dte,
-                    "strike": strike,
-                    "volume": vol,
-                    "open_interest": oi,
-                    "vol_oi_ratio": round(vol_oi_ratio, 2),
-                    "mid": round(mid, 2),
-                    "delta": bsm["delta"],
-                    "iv_pct": round(iv * 100.0, 1),
-                    "premium_flow_usd": round(vol * mid * 100.0, 0),
-                })
-
-            enriched_rows.append({
-                "expiration": exp_str,
-                "dte": dte,
-                "strike": strike,
-                "bid": round(bid, 2),
-                "ask": round(ask, 2),
-                "mid": round(mid, 2),
-                "spread_abs": round(spread_abs, 2),
-                "spread_pct": round(spread_pct, 1),
-                "volume": vol,
-                "openInterest": oi,
-                "iv": round(iv, 4),
-                "iv_pct": round(iv * 100.0, 1),
-                "delta": bsm["delta"],
-                "gamma": bsm["gamma"],
-                "theta": bsm["theta"],
-                "vega": bsm["vega"],
-                "prob_itm": bsm["prob_itm"],
-                "prob_otm": bsm["prob_otm"],
-                "quote_source": quote_source,
-            })
-
-        if enriched_rows:
+        if enriched_puts or enriched_calls:
             chains.append({
                 "expiration": exp_str,
                 "dte": dte,
-                "puts": enriched_rows,
+                "puts": enriched_puts,
+                "calls": enriched_calls,
             })
 
-    # IV ATM promedio e IV Rank Proxy (posición de IV ATM respecto al rango anual HV30)
+    # IV ATM promedio, IV Rank Proxy, Expected Move 1-SD y Put/Call Skew
     atm_iv = float(np.mean(atm_ivs)) if atm_ivs else max(hv30 * 1.10, 0.25)
     denom = max(0.05, ctx["hv_max_1y"] - ctx["hv_min_1y"])
     iv_rank_proxy = float(np.clip((atm_iv - ctx["hv_min_1y"]) / denom * 100.0, 0.0, 100.0))
     vrp_ratio = atm_iv / max(0.05, hv30)
+    ref_dte = chains[0]["dte"] if chains else 30
 
     ctx["atm_iv"] = round(atm_iv, 4)
     ctx["atm_iv_pct"] = round(atm_iv * 100.0, 1)
     ctx["iv_rank_proxy"] = round(iv_rank_proxy, 1)
     ctx["vrp_ratio"] = round(vrp_ratio, 2)
+    ctx["expected_move_1sd"] = expected_move_1sd(spot, atm_iv, ref_dte)
+    ctx["pc_vol_ratio"] = round(tot_put_vol / max(1, tot_call_vol), 2)
+    ctx["pc_oi_ratio"] = round(tot_put_oi / max(1, tot_call_oi), 2)
+    ctx["tot_call_vol"] = tot_call_vol
+    ctx["tot_put_vol"] = tot_put_vol
 
-    uoa_alerts = sorted(uoa_alerts, key=lambda x: x["premium_flow_usd"], reverse=True)[:10]
+    uoa_alerts = sorted(uoa_alerts, key=lambda x: x["premium_flow_usd"], reverse=True)[:15]
 
     return {
         "context": ctx,
